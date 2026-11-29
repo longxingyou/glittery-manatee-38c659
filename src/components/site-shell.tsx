@@ -7,6 +7,7 @@ import {
   CalendarDays,
   ChevronDown,
   Files,
+  FlaskConical,
   Github,
   GraduationCap,
   Menu,
@@ -33,7 +34,6 @@ import {
   type AuthUser,
 } from '@/lib/auth-client'
 
-import { publishedPostsFn } from './public-fns'
 import { GamesMenu } from './games-menu'
 import { ThemeToggle } from './theme-toggle'
 import { UserPanel } from './user-panel'
@@ -58,6 +58,7 @@ export function SiteShell({ children, categories }: { children: React.ReactNode;
   const activeArchive = decodedPath === '/archive' || decodedPath.startsWith('/archive/')
   const activeRussian = decodedPath === '/russian' || decodedPath.startsWith('/russian/')
   const activePeriodic = decodedPath === '/periodic-table' || decodedPath.startsWith('/periodic-table/')
+  const activeChem = decodedPath === '/chem-nomenclature' || decodedPath.startsWith('/chem-nomenclature/') || decodedPath === '/chem-lab'
   const activeLessons = decodedPath === '/lessons' || decodedPath.startsWith('/lessons/')
   const activeAdmin = decodedPath === '/admin' || decodedPath.startsWith('/admin/')
   const activeCat = (name: string) => decodedPath === `/category/${name}`
@@ -227,6 +228,7 @@ export function SiteShell({ children, categories }: { children: React.ReactNode;
         <Link to="/archive" className={`tree-item${activeArchive ? ' selected' : ''}`} onClick={() => setSidebarOpen(false)}><CalendarDays size={15} /><span>{t('shell.archive.file')}</span></Link>
         <Link to="/russian" className={`tree-item${activeRussian ? ' selected' : ''}`} onClick={() => setSidebarOpen(false)}><BookA size={15} /><span>{t('shell.russian.file')}</span></Link>
         <Link to="/periodic-table" preload="intent" className={`tree-item${activePeriodic ? ' selected' : ''}`} onClick={() => setSidebarOpen(false)}><Atom size={15} /><span>{t('shell.periodic.file')}</span></Link>
+        <Link to="/chem-nomenclature" preload="intent" className={`tree-item${activeChem ? ' selected' : ''}`} onClick={() => setSidebarOpen(false)}><FlaskConical size={15} /><span>{t('shell.chem.file')}</span></Link>
         <Link to="/lessons" className={`tree-item${activeLessons ? ' selected' : ''}`} onClick={() => setSidebarOpen(false)}><GraduationCap size={15} /><span>{t('shell.lessons.file')}</span></Link>
         {adminBadge && (
           <Link to="/admin" className={`tree-item${activeAdmin ? ' selected' : ''}`} onClick={() => setSidebarOpen(false)} style={{ color: 'var(--accent)' }}>
@@ -647,12 +649,35 @@ function SearchPalette({ open, onClose, user, isAdmin }: { open: boolean; onClos
     return () => { alive = false; clearTimeout(debounce) }
   }, [open, scope, query, commentScope, user, isAdmin, t])
 
-  // 面板首次打开时拉取文章（含原始 content），之后缓存在内存中
+  // 面板首次打开时拉取搜索索引（静态文章 + DB 文章全文），之后缓存在内存中。
+  // 索引由 cron/发文后台刷新，搜索本身不再直查 Neon。
   useEffect(() => {
     if (!open || posts) return
-    publishedPostsFn({ data: { timeoutMs: 15_000, includeContent: true } })
-      .then(setPosts)
-      .catch((e) => setLoadError(e instanceof Error ? e.message : t('search.err.posts')))
+    let alive = true
+    const load = async () => {
+      try {
+        const res = await fetch('/api/search-index', {
+          credentials: 'same-origin',
+          signal: AbortSignal.timeout(9_000),
+        })
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        const data = (await res.json()) as { items?: PostData[] }
+        if (!Array.isArray(data.items) || data.items.length === 0) throw new Error('empty')
+        if (alive) setPosts(data.items)
+      } catch {
+        // 网络/DB 异常时退回构建期静态索引（至少覆盖 content/posts 全文）
+        try {
+          const res = await fetch('/search-index.json', { signal: AbortSignal.timeout(5_000) })
+          if (!res.ok) throw new Error(`HTTP ${res.status}`)
+          const data = (await res.json()) as { items?: PostData[] }
+          if (alive) setPosts(Array.isArray(data.items) ? data.items : [])
+        } catch (e) {
+          if (alive) setLoadError(e instanceof Error ? e.message : t('search.err.posts'))
+        }
+      }
+    }
+    void load()
+    return () => { alive = false }
   }, [open, posts, t])
 
   useEffect(() => {

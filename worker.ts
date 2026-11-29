@@ -199,6 +199,7 @@ function withSecurityHeaders(response: Response, request: Request): Response {
       headers.set('Cache-Control', 'public, max-age=20, stale-while-revalidate=120, stale-if-error=600')
     } else {
       headers.set('Cache-Control', 'public, max-age=120, s-maxage=600, stale-while-revalidate=3600, stale-if-error=86400')
+      headers.set('Cloudflare-CDN-Cache-Control', 'public, max-age=600, stale-while-revalidate=3600, stale-if-error=86400')
     }
     headers.set('Vary', 'Accept-Encoding')
   }
@@ -262,6 +263,8 @@ function cachedHtmlResponse(body: string, cacheStatus: string): Response {
   const headers = new Headers(buildSecurityHeaders())
   headers.set('Content-Type', 'text/html; charset=utf-8')
   headers.set('Cache-Control', 'public, max-age=120, s-maxage=600, stale-while-revalidate=3600, stale-if-error=86400')
+  // CF 独立 TTL：浏览器 2 分钟，边缘可保留更久（caches.default 仍按 1h 写入）
+  headers.set('Cloudflare-CDN-Cache-Control', 'public, max-age=600, stale-while-revalidate=3600, stale-if-error=86400')
   headers.set('Vary', 'Accept-Encoding')
   headers.set('X-Cache', cacheStatus)
   return new Response(body, { status: 200, headers })
@@ -271,6 +274,39 @@ function cachedHtmlResponse(body: string, cacheStatus: string): Response {
 // 直接在边缘返回纯文本 404，不进 SSR：既省 Workers 每日请求配额，
 // 也避免 404 页面渲染时执行 root loader 触发不必要的 DB 查询。
 const SCANNER_PROBE_PATHS = new Set(['/sql', '/wp-login.php', '/xmlrpc.php', '/.env', '/.git/config'])
+
+/**
+ * 评论写操作限流（Cloudflare 原生 binding，零额外跳数）。
+ * 只覆盖：POST /api/comments（无 action，即发评论）、PATCH（编辑）、DELETE（删除）。
+ * 带 action 的附件上传/分片请求不经过这里，避免误伤大文件。
+ */
+async function commentWriteRateLimit(request: Request, url: URL): Promise<Response | null> {
+  if (url.pathname !== '/api/comments') return null
+  const action = url.searchParams.get('action')
+  const isWrite =
+    (request.method === 'POST' && !action) ||
+    request.method === 'PATCH' ||
+    request.method === 'DELETE'
+  if (!isWrite) return null
+  const limiter = getEnv().COMMENT_WRITE_LIMITER
+  if (!limiter) return null
+  const ip = request.headers.get('cf-connecting-ip') || 'unknown'
+  try {
+    const { success } = await limiter.limit({ key: ip })
+    if (success) return null
+  } catch {
+    // 限流器异常时放行，避免把正常评论挡在 500 后面
+    return null
+  }
+  return new Response(JSON.stringify({ error: '操作过于频繁，请稍后再试。' }), {
+    status: 429,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Retry-After': '60',
+    },
+  })
+}
 
 export default {
   async fetch(request: Request, env: AssetsEnv, ctx: ExecutionCtx): Promise<Response> {
@@ -295,6 +331,10 @@ export default {
         headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=86400' },
       })
     }
+
+    // 评论写操作限流（发/编/删）；读取评论、附件上传、X岛、TTS 不受影响
+    const limited = await commentWriteRateLimit(request, url)
+    if (limited) return limited
 
     // 本地 vite dev（run_worker_first 模式下所有请求先进 Worker）：把 Vite 开发态
     // 模块请求交回 ASSETS 绑定——插件在 dev 下把该绑定接到完整 Vite 中间件栈，
@@ -335,7 +375,11 @@ export default {
       url.pathname.startsWith('/stickers/') ||
       url.pathname.startsWith('/elements/') ||
       url.pathname.startsWith('/audio/') ||
+      // /labs/*：单文件交互教学工具（化学命名法实验室），以同源 iframe 承载
+      url.pathname.startsWith('/labs/') ||
       url.pathname === '/sw.js' ||
+      // 构建期搜索索引（静态文章全文），由 scripts/build-search-index.mjs 生成
+      url.pathname === '/search-index.json' ||
       /^\/[^/]+\.(?:png|jpe?g|gif|webp|svg|ico|webmanifest|txt)$/i.test(url.pathname)
 
       if (isStaticAsset && env.ASSETS) {
@@ -350,8 +394,20 @@ export default {
           const headers = new Headers(assetResponse.headers)
           if (url.pathname.startsWith('/assets/')) {
             headers.set('Cache-Control', 'public, max-age=31536000, immutable')
+            headers.set('Cloudflare-CDN-Cache-Control', 'public, max-age=31536000, immutable')
           } else if (url.pathname === '/sw.js') {
             headers.set('Cache-Control', 'public, max-age=0, must-revalidate')
+          } else if (url.pathname === '/search-index.json') {
+            // 每次构建都会更新；浏览器 10min，CF 1h，避免部署后长时间搜索不到新文章
+            headers.set('Cache-Control', 'public, max-age=600, s-maxage=3600, stale-while-revalidate=86400')
+            headers.set('Cloudflare-CDN-Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400')
+          } else if (url.pathname.startsWith('/labs/')) {
+            // 教学工具更新较频繁，且体量大：短缓存，避免发布后长时间看到旧版
+            headers.set('Cache-Control', 'public, max-age=1800')
+          } else if (url.pathname.startsWith('/elements/') || url.pathname.startsWith('/audio/')) {
+            // 元素图片/发音随构建发布，文件名稳定但内容极少变：CF 侧可长缓存
+            headers.set('Cache-Control', 'public, max-age=86400, s-maxage=604800')
+            headers.set('Cloudflare-CDN-Cache-Control', 'public, max-age=604800')
           } else {
             headers.set('Cache-Control', 'public, max-age=86400')
           }
@@ -396,6 +452,7 @@ export default {
               const headers = new Headers(buildSecurityHeaders())
               headers.set('Content-Type', 'text/html; charset=utf-8')
               headers.set('Cache-Control', 'public, max-age=120, s-maxage=600, stale-while-revalidate=3600, stale-if-error=86400')
+              headers.set('Cloudflare-CDN-Cache-Control', 'public, max-age=600, stale-while-revalidate=3600, stale-if-error=86400')
               headers.set('Vary', 'Accept-Encoding')
               headers.set('X-Cache', 'HIT-ASSET')
               // 资产 body 是流，必须删除 Content-Length（chunked 编码），防 520
@@ -602,6 +659,14 @@ export default {
   // X岛爬虫 + TG 推送已搬到独立 Worker（crawler/），主站 cron 仅保留 warmupDb + autoRequeuePreviewFailed。
   async scheduled(_event: unknown, env: AssetsEnv, ctx: ExecutionCtx): Promise<void> {
     setWorkerEnv(env)
+    // 认证兜底快照单独一条 waitUntil：不排在 warmup/重试链后面，
+    // 避免前面步骤（Neon 抖动时可能各耗 10s+）把 30s 预算吃光导致同步被截断。
+    ctx.waitUntil(
+      import('./db/index.js')
+        .then((m) => m.syncAuthFallback())
+        .then((r) => console.log('[auth-fallback] sync', JSON.stringify(r)))
+        .catch((e) => console.warn('[auth-fallback] sync failed', e instanceof Error ? e.message : e)),
+    )
     ctx.waitUntil(import('./db/index.js').then(async (m) => {
       await m.warmupDb(true)
       // 转换失败自动重试（attempts<3 + 10 分钟退避）：每小时跑一次，
@@ -615,6 +680,14 @@ export default {
       import('./src/lib/wenyuan-sync.js')
         .then((m) => m.runWenyuanOscaSync())
         .catch((e) => console.warn('[wenyuan-osca-sync]', e instanceof Error ? e.message : e)),
+    )
+    // 预计算缓存：分类统计 + 站内搜索索引。内部有 6h 新鲜度检查，
+    // 大多数 cron 只读一次 KV；仅过期时查一次 Neon，避免 root loader/搜索面板反复扫表。
+    ctx.waitUntil(
+      import('./db/index.js').then(async (m) => {
+        try { await m.refreshCategoryStats() } catch (e) { console.warn('[category-stats]', e instanceof Error ? e.message : e) }
+        try { await m.refreshSearchIndex() } catch (e) { console.warn('[search-index]', e instanceof Error ? e.message : e) }
+      }),
     )
   },
 }

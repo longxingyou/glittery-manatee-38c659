@@ -16,8 +16,11 @@ export function LessonsIndex() {
   const navigate = useNavigate()
   const search = useSearch({ strict: false }) as { book?: string }
 
-  // 可点教材（有内容的），以及「上次阅读」目标（与阅读页共用同一个 key）
-  const realBooks = React.useMemo(() => BOOKS.filter((b) => !b.reserved && LESSONS.some((m) => m.book === b.id)), [])
+  // 可点教材（有内容的）。化学命名法走独立入口 /chem-nomenclature，不进本列表。
+  const realBooks = React.useMemo(
+    () => BOOKS.filter((b) => !b.reserved && b.subject !== 'chemistry' && LESSONS.some((m) => m.book === b.id)),
+    [],
+  )
   const lastId = React.useMemo(() => {
     try {
       const v = localStorage.getItem(LESSON_LAST_KEY)
@@ -30,7 +33,9 @@ export function LessonsIndex() {
   const activeBook = realBooks.find((b) => b.id === search.book) ?? realBooks[0]
 
   // 顶层只分「俄语 / 杂项」；lib 的学科差异写在教材条目里，不再单开分区。
+  // 化学命名法（subject: chemistry）在此整体排除，走独立专题入口。
   const bookDomain = (b: BookMeta) => (b.subject === 'russian' ? 'russian' : 'misc')
+  const visibleBooks = BOOKS.filter((b) => b.subject !== 'chemistry')
   const domains = ['russian', 'misc'] as const
   const domainLabel = (d: string) => t(`les.subject.${d}`)
 
@@ -52,7 +57,7 @@ export function LessonsIndex() {
           >
             {domains.map((d) => (
               <optgroup key={d} label={domainLabel(d)}>
-                {BOOKS.filter((b) => bookDomain(b) === d).map((b) => (
+                {visibleBooks.filter((b) => bookDomain(b) === d).map((b) => (
                   <option key={b.id} value={b.id} disabled={b.reserved}>
                     {b.title || t('ru.les.slot')}
                   </option>
@@ -66,7 +71,7 @@ export function LessonsIndex() {
             {domains.map((d) => (
               <React.Fragment key={d}>
                 <div className="les-books-sub">{domainLabel(d)}</div>
-                {BOOKS.filter((b) => bookDomain(b) === d).map((b) => (
+                {visibleBooks.filter((b) => bookDomain(b) === d).map((b) => (
                   <BookRow key={b.id} book={b} active={b.id === activeBook?.id} />
                 ))}
               </React.Fragment>

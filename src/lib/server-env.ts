@@ -69,12 +69,6 @@ export interface ServerEnv {
   /** Azure 流量采集 agent 的共享密钥（/api/traffic 服务端代理用；未配置时该页返回 503） */
   TRAFFIC_KEY?: string
   /**
-   * X岛本地搜索索引 D1 数据库（从 Neon 迁移）。
-   * 主站只读（search/find/stats/getThread）；爬虫 Worker 读写。
-   * 未配置时 db/index.ts 的 shim 自动回退 Neon 路径（回滚兜底）。
-   */
-  XDNMB_DB?: D1Database
-  /**
    * 文渊文档管理器地址（如 https://gw.loong.me.uk），用于「归档到文渊」。
    * Worker 调用其 /api/admin/login 与 /api/documents；未配置则隐藏归档能力。
    */
@@ -91,6 +85,18 @@ export interface ServerEnv {
   OSCA_ACCESS_KEY?: string
   /** OSCA 秘钥管理页的 AccessKeySecret */
   OSCA_SECRET_KEY?: string
+  /**
+   * Neon 降级库（VPS 网关 /degraded/* JSON 文档存储）：
+   * 计算额度耗尽时后台仍可读写文章/分类/设置，恢复后手动回灌。
+   */
+  DEGRADED_DB_URL?: string
+  /** 降级库共享密钥（= 网关容器 DEGRADED_DB_SECRET） */
+  DEGRADED_DB_SECRET?: string
+  /**
+   * 评论写操作限流（发/编/删；上传等 action 请求不经过它）。
+   * 由 wrangler.jsonc 的 ratelimits 绑定注入，零额外网络跳数。
+   */
+  COMMENT_WRITE_LIMITER?: RateLimitBinding
 }
 
 /** Cloudflare Workers KV 命名空间的最小类型（避免依赖 @cloudflare/workers-types 全局） */
@@ -100,20 +106,9 @@ interface KVNamespace {
   delete(key: string): Promise<void>
 }
 
-/** Cloudflare D1 最小类型（避免依赖 @cloudflare/workers-types 全局） */
-interface D1Result<T = unknown> {
-  results?: T[]
-  success: boolean
-  meta?: { changes?: number; last_row_id?: number }
-}
-interface D1PreparedStatement {
-  bind(...values: unknown[]): D1PreparedStatement
-  first<T = unknown>(): Promise<T | null>
-  all<T = unknown>(): Promise<D1Result<T>>
-  run<T = unknown>(): Promise<D1Result<T>>
-}
-interface D1Database {
-  prepare(sql: string): D1PreparedStatement
+/** Cloudflare Workers 原生限流 binding（wrangler.jsonc 的 ratelimits） */
+export interface RateLimitBinding {
+  limit(options: { key: string }): Promise<{ success: boolean }>
 }
 
 let workerEnv: Partial<ServerEnv> | null = null

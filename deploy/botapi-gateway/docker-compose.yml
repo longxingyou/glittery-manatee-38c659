@@ -15,8 +15,17 @@ services:
     volumes:
       - tg-data:/data/tg
       - preview-data:/data/previews
+      # 降级库：Neon 不可用时后台编辑的文章/分类/设置 JSON 快照
+      - degraded-data:/data/degraded
     expose:
       - "8080"
+    # 日志轮转：防止长期运行把 VPS 磁盘写满（降级库也在同一块盘）
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+        mode: non-blocking
 
   # Office → PDF 转换服务（串行、512MiB 内存上限，压测见 lo-bench）
   converter:
@@ -33,6 +42,12 @@ services:
     cpus: 2.0
     depends_on:
       - gateway
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+        mode: non-blocking
 
   caddy:
     image: caddy:2-alpine
@@ -49,9 +64,16 @@ services:
       - "host.docker.internal:host-gateway"
     depends_on:
       - gateway
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+        mode: non-blocking
 
 volumes:
   tg-data:
   preview-data:
+  degraded-data:
   caddy-data:
   caddy-config:

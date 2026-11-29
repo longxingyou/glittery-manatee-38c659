@@ -263,18 +263,29 @@ export function XdnmbBrowser() {
   React.useEffect(() => {
     void (async () => {
       try {
-        const [g, tl, tr, st] = await Promise.all([
+        // 四项独立降级：收藏/订阅/设置依赖 Neon，Neon 额度耗尽时不能拖垮整个浏览页
+        const [g, tl, tr, st] = await Promise.allSettled([
           xget({ action: 'forums' }),
           xget({ action: 'timelines' }),
           xget({ action: 'tracked' }),
           xpost({ action: 'settings_get' }),
         ])
-        setGroups(g.groups)
-        setTimelines(tl.timelines)
-        setTracked({ favs: tr.favs || [], subs: tr.subs || [] })
-        setHasCookie(!!(st.userhash || '').trim())
-        cookieHashRef.current = (st.cookieName || '').trim()
-        applyIdentity([(st.cookieName || '').trim(), ...((st.cookies || []).map((c: { cookieName?: string }) => c.cookieName || ''))])
+        if (g.status === 'fulfilled') setGroups(g.value.groups || [])
+        else setGroups([])
+        if (tl.status === 'fulfilled') setTimelines(tl.value.timelines || [])
+        else setTimelines([])
+        if (tr.status === 'fulfilled') setTracked({ favs: tr.value.favs || [], subs: tr.value.subs || [] })
+        if (st.status === 'fulfilled') {
+          const v = st.value
+          setHasCookie(!!(v.userhash || '').trim())
+          cookieHashRef.current = (v.cookieName || '').trim()
+          applyIdentity([(v.cookieName || '').trim(), ...((v.cookies || []).map((c: { cookieName?: string }) => c.cookieName || ''))])
+        }
+        // 版面与时间线都失败才提示（仍保留浏览页，稍后手动刷新可恢复）
+        if (g.status === 'rejected' && tl.status === 'rejected') {
+          const reason = g.reason instanceof Error ? g.reason.message : String(g.reason)
+          setError(reason)
+        }
         setStack([{ kind: 'forum', fid: '4', name: t('xdnmb.defaultForum'), page: 1 }])
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e))
@@ -492,8 +503,7 @@ export function XdnmbBrowser() {
     await refreshTracked()
     showToast(has ? t('xdnmb.favRemoved') : t('xdnmb.favAdded'))
   }
-  // X 岛搜索：本地索引为主（爬虫覆盖全论坛时间线/版面），nmb-search 为辅
-  // （本地索引尚未爬到的串由 nmb-search 兜底，结果按 threadId 去重合并）
+  // X 岛搜索：nmb-search 代理（不依赖本地索引，Neon 降级期同样可用）
   const searchTimer = React.useRef<number | null>(null)
   const JUMP_RE = /^(?:no\s*[.．]?\s*)?(\d{5,12})$/i
   const doSearch = React.useCallback((q: string) => {
@@ -505,51 +515,9 @@ export function XdnmbBrowser() {
     searchTimer.current = window.setTimeout(async () => {
       setSearch((s) => ({ ...s, loading: true, err: '' }))
       try {
-        // 并行查本地索引 + nmb-search；任一失败不影响另一个
-        const [localRes, remoteRes] = await Promise.allSettled([
-          xget({ action: 'index_search', q: query }),
-          xget({ action: 'search', q: query }),
-        ])
-        const seen = new Set<number>()
-        const merged: SearchItem[] = []
-        // 本地索引结果优先（覆盖面更广）
-        if (localRes.status === 'fulfilled') {
-          const hits = (localRes.value.hits as Array<{
-            id: number; threadId: number; title: string; snippet: string; isMain: boolean
-          }>) || []
-          for (const h of hits) {
-            if (!h.threadId || seen.has(h.threadId)) continue
-            seen.add(h.threadId)
-            merged.push({
-              id: h.threadId,
-              r: h.isMain ? null : h.id,
-              url: '',
-              title: h.title,
-              snippet: h.snippet,
-            })
-          }
-        }
-        // nmb-search 补充（去重；覆盖本地索引尚未爬到的串）
-        if (remoteRes.status === 'fulfilled') {
-          const items = (remoteRes.value.items as SearchItem[]) || []
-          for (const it of items) {
-            if (!it.id || seen.has(it.id)) continue
-            seen.add(it.id)
-            merged.push(it)
-          }
-        }
-        // 两路都失败才报错
-        if (localRes.status === 'rejected' && remoteRes.status === 'rejected') {
-          const e = remoteRes.reason
-          setSearch((s) => ({
-            ...s,
-            loading: false,
-            err: e instanceof Error ? e.message : String(e),
-            items: [],
-          }))
-          return
-        }
-        setSearch((s) => ({ ...s, items: merged, loading: false }))
+        const res = await xget({ action: 'search', q: query })
+        const items = ((res.items as SearchItem[]) || []).filter((it) => it.id)
+        setSearch((s) => ({ ...s, items, loading: false }))
       } catch (e) {
         setSearch((s) => ({ ...s, loading: false, err: e instanceof Error ? e.message : String(e), items: [] }))
       }
@@ -568,13 +536,12 @@ export function XdnmbBrowser() {
     }
   }
   // No.xxx / 纯编号直跳：
-  // 0. 本地索引反查（最快且最可靠：从已索引楼层的 thread_id 直接定位父串）
   // 1. 当前串缓存命中（零网络，最快）
   // 2. 串号验证（thread API 单次请求；回帖号会"该串不存在"被 catch）
-  // 3. 搜索反查（No.<rid> + <rid> 两种查询，取并集；本地索引未覆盖时 nmb-search 兜底）
+  // 3. 搜索反查（No.<rid> + <rid> 两种查询，取并集；nmb-search 兜底）
   // 4. 当前串内二分定位（locateReply，兜底回退）
   // X 岛 thread API 在传入回帖号时返回"该串不存在"（不返回父串），
-  // ref API 只返回单楼无父串 ID，因此跨串回帖只能靠本地索引或搜索引擎反查。
+  // ref API 只返回单楼无父串 ID，因此跨串回帖只能靠搜索引擎反查。
   const jumpById = async (n: string) => {
     const rid = Number(n)
     closeSearch()
@@ -594,15 +561,6 @@ export function XdnmbBrowser() {
         }
       }
     }
-    // 0. 本地索引反查（从已索引楼层 thread_id 直接定位父串，比 nmb-search 覆盖面广）
-    try {
-      const data = await xget({ action: 'index_search', rid: String(rid) })
-      const hit = data.hit as { threadId: number; post: { id: number; threadId: number; content: string } } | null
-      if (hit && hit.threadId) {
-        showToast(t('xdnmb.locating'))
-        if (await locateReply(String(hit.threadId), rid)) return
-      }
-    } catch { /* 本地索引未命中或不可用，继续走后续路径 */ }
     // 2. 串号验证（thread API；回帖号会 throw 被跳过）
     try {
       const data = await xget({ action: 'thread', id: String(rid), page: '1' })
@@ -613,7 +571,7 @@ export function XdnmbBrowser() {
         return
       }
     } catch { /* 不是串号，按回帖号继续 */ }
-    // 3. 搜索反查（本地索引未覆盖时，nmb-search 兜底；No.<rid> + 纯数字两种查询取并集）
+    // 3. 搜索反查（nmb-search；No.<rid> + 纯数字两种查询取并集）
     showToast(t('xdnmb.locating'))
     const triedThreads = new Set<number>()
     for (const q of [`No.${rid}`, String(rid)]) {

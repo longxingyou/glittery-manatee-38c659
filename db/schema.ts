@@ -258,60 +258,6 @@ export const xdnmbCookies = pgTable('xdnmb_cookies', {
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 })
 
-// X 岛本地搜索索引 ── 串（主楼）
-// 通过爬取 timeline/forum 页面填充，用于解决两个问题：
-// 1. >>No.xxx 回帖号直跳：posts.thread_id 反查父串
-// 2. 全论坛搜索（比 nmb-search 覆盖面更广，含时间线/版面所有公开串）
-export const xdnmbIndexThreads = pgTable(
-  'xdnmb_index_threads',
-  {
-    id: bigint('id', { mode: 'number' }).primaryKey(), // 串 ID
-    fid: bigint('fid', { mode: 'number' }), // 所属版面 ID
-    title: text('title').notNull().default(''), // 标题（纯文本，无标题存首行摘要）
-    content: text('content').notNull().default(''), // 主楼正文（纯文本，去 HTML，便于搜索）
-    replyCount: integer('reply_count').notNull().default(0),
-    lastReplyId: bigint('last_reply_id', { mode: 'number' }).notNull().default(0), // 已索引的末楼 ID（增量判断）
-    sage: integer('sage').notNull().default(0),
-    admin: integer('admin').notNull().default(0),
-    indexedAt: timestamp('indexed_at', { withTimezone: true }).defaultNow().notNull(),
-  },
-  (table) => [index('xdnmb_index_threads_fid_idx').on(table.fid)],
-)
-
-// X 岛本地搜索索引 ── 楼层（主楼 + 回复）
-// id 是回帖号；thread_id 反查父串，是 >>No.xxx 直跳的核心数据
-export const xdnmbIndexPosts = pgTable(
-  'xdnmb_index_posts',
-  {
-    id: bigint('id', { mode: 'number' }).primaryKey(), // 楼层 ID（回帖号）
-    threadId: bigint('thread_id', { mode: 'number' }).notNull(), // 父串 ID
-    content: text('content').notNull().default(''), // 纯文本（去 HTML），用于全文搜索
-    userHash: text('user_hash').notNull().default(''),
-    now: text('now').notNull().default(''), // X 岛原始时间字符串
-    sage: integer('sage').notNull().default(0),
-    admin: integer('admin').notNull().default(0),
-    indexedAt: timestamp('indexed_at', { withTimezone: true }).defaultNow().notNull(),
-  },
-  (table) => [
-    index('xdnmb_index_posts_thread_idx').on(table.threadId),
-    index('xdnmb_index_posts_now_idx').on(table.now),
-  ],
-)
-
-// X 岛本地搜索索引 ── 爬虫游标（每条 timeline/forum 的爬取进度）
-// 每 5 分钟 cron 扫一条时间线/版面，增量推进；全量爬完后游标重置回 0 触发新一轮
-export const xdnmbIndexCursors = pgTable(
-  'xdnmb_index_cursors',
-  {
-    kind: text('kind').notNull(), // 'timeline' | 'forum'
-    targetId: text('target_id').notNull(), // 时间线 ID 或版面 ID
-    page: integer('page').notNull().default(1), // 下次要爬的页码
-    round: integer('round').notNull().default(0), // 第几轮全量爬取
-    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
-  },
-  (table) => [primaryKey({ columns: [table.kind, table.targetId] })],
-)
-
 // 网络工具分享链接（/api/net 免登录访问）。每条链接允许 max_ips 个不同 IP 同时访问
 // （默认 10）；同一 IP（校园/公司 NAT）下设备数不限。token 只存 SHA-256 哈希。
 // bound_hash 为旧单设备绑定字段（已弃用，仅保留兼容旧数据），绑定明细见 net_share_bindings

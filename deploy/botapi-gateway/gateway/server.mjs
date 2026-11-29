@@ -26,6 +26,10 @@ const BOT_TOKEN = process.env.BOT_TOKEN || ''
 const GATEWAY_SECRET = process.env.GATEWAY_SECRET || ''
 const WORK_DIR = path.resolve(process.env.TG_WORK_DIR || '/data/tg')
 const PREVIEW_DIR = path.resolve(process.env.PREVIEW_DIR || '/data/previews')
+// 降级库：Neon 计算额度耗尽时，主站后台把文章/分类/设置落到这里（JSON 文档 + 原子写）
+const DEGRADED_DIR = path.resolve(process.env.DEGRADED_DIR || '/data/degraded')
+const DEGRADED_SECRET = process.env.DEGRADED_DB_SECRET || ''
+const DEGRADED_MAX_BYTES = 20 * 1024 * 1024
 const BOTAPI_HOST = '127.0.0.1'
 const BOTAPI_PORT = Number(process.env.BOTAPI_HTTP_PORT || 8081)
 const PORT = Number(process.env.PORT || 8080)
@@ -33,6 +37,7 @@ const PORT = Number(process.env.PORT || 8080)
 // 转换后 PDF 体积上限（converter 回传；超过直接拒绝）
 const PREVIEW_PDF_MAX = 200 * 1024 * 1024
 fs.mkdirSync(PREVIEW_DIR, { recursive: true })
+fs.mkdirSync(DEGRADED_DIR, { recursive: true })
 
 // 允许跨域调用的浏览器源（Worker → 网关是服务端调用，不受 CORS 约束）
 const ALLOWED_ORIGINS = (process.env.PUBLIC_ORIGIN || '')
@@ -125,6 +130,103 @@ function json(res, status, obj, extraHeaders = {}) {
     ...extraHeaders,
   })
   res.end(body)
+}
+
+// ── 降级库（JSON 文档存储）──
+const degradedChains = new Map()
+
+function degradedAuth(req) {
+  if (!DEGRADED_SECRET) return false
+  const given = Buffer.from(String(req.headers['x-sg-degraded'] || ''))
+  const expect = Buffer.from(DEGRADED_SECRET)
+  return given.length === expect.length && crypto.timingSafeEqual(given, expect)
+}
+
+function degradedFile(ns) {
+  return path.join(DEGRADED_DIR, `${ns}.json`)
+}
+
+function readRequestBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = []
+    let size = 0
+    req.on('data', (chunk) => {
+      size += chunk.length
+      if (size > limit) {
+        const err = new Error('payload too large')
+        err.status = 413
+        reject(err)
+        req.destroy()
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+    req.on('error', reject)
+  })
+}
+
+/** 同一命名空间的写操作串行化，避免并发 PUT 互相覆盖 */
+function enqueueDegraded(ns, task) {
+  const prev = degradedChains.get(ns) || Promise.resolve()
+  const next = prev.catch(() => undefined).then(task)
+  degradedChains.set(ns, next)
+  return next.finally(() => {
+    if (degradedChains.get(ns) === next) degradedChains.delete(ns)
+  })
+}
+
+async function handleDegraded(req, res, u, p) {
+  if (!DEGRADED_SECRET) {
+    return json(res, 503, { ok: false, error: 'degraded store not configured' })
+  }
+  if (!degradedAuth(req)) {
+    return json(res, 401, { ok: false, error: 'bad degraded token' })
+  }
+  if (p === '/degraded/healthz') {
+    return json(res, 200, { ok: true, service: 'sg-degraded-store' })
+  }
+  const ns = (u.searchParams.get('ns') || '').trim()
+  if (!/^[a-z0-9_-]{1,40}$/i.test(ns)) {
+    return json(res, 400, { ok: false, error: 'bad namespace' })
+  }
+  if (req.method === 'GET') {
+    try {
+      const raw = await fsp.readFile(degradedFile(ns), 'utf8')
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+      return res.end(raw)
+    } catch (e) {
+      if (e && e.code === 'ENOENT') return json(res, 404, { ok: false, error: 'not found' })
+      console.error('[degraded] read failed:', e?.message || e)
+      return json(res, 500, { ok: false, error: 'read failed' })
+    }
+  }
+  if (req.method === 'PUT') {
+    let text
+    try {
+      text = await readRequestBody(req, DEGRADED_MAX_BYTES)
+    } catch (e) {
+      return json(res, e?.status || 400, { ok: false, error: e?.message || 'bad body' })
+    }
+    try {
+      JSON.parse(text)
+    } catch {
+      return json(res, 400, { ok: false, error: 'invalid json' })
+    }
+    try {
+      await enqueueDegraded(ns, async () => {
+        const file = degradedFile(ns)
+        const tmp = `${file}.tmp`
+        await fsp.writeFile(tmp, text, 'utf8')
+        await fsp.rename(tmp, file)
+      })
+      return json(res, 200, { ok: true, bytes: Buffer.byteLength(text) })
+    } catch (e) {
+      console.error('[degraded] write failed:', e?.message || e)
+      return json(res, 500, { ok: false, error: 'write failed' })
+    }
+  }
+  return json(res, 405, { ok: false, error: 'method not allowed' })
 }
 
 // ── 与本地 botapi 的通信 ──
@@ -555,6 +657,11 @@ const server = http.createServer(async (req, res) => {
     return res.end()
   }
 
+  // 0.1) 降级库：主站后台在 Neon 不可用时读写 JSON 快照（HMAC 共享密钥）
+  if (p.startsWith('/degraded/')) {
+    return handleDegraded(req, res, u, p)
+  }
+
   if (p === '/' || p === '/healthz') {
     const ready = await botapiReady()
     return json(res, ready ? 200 : 503, { ok: ready, service: 'sg-bot-gateway' }, corsHeaders(req))
@@ -835,67 +942,6 @@ const server = http.createServer(async (req, res) => {
       return Readable.fromWeb(r.body).pipe(res)
     } catch (e) {
       return json(res, 502, { ok: false, error: `xdnmb fetch failed: ${e && e.message ? e.message : e}` }, corsHeaders(req))
-    }
-  }
-
-  // 0.9) 233chan（里岛匿名版 / x.1145141919810.org，vichan 引擎）只读代理：
-  //      GET /c233?k=api&p=<board>/threads.json|catalog.json|pages.json|<页码>.json|thread/<id>.json
-  //      GET /c233?k=img&p=<board>/thumb|src/<文件名>   或   assets/countryballs/<国别>.png
-  // 背景：站点源站不稳定且部分网络/时段不可达（Cloudflare 前置），由本网关出口转发保证随时可达。
-  //      只读不发言；令牌复用 bili HMAC 域，载荷自带 c233. 命名空间与 xdnmb.* 天然隔离。
-  if (p === '/c233' && req.method === 'GET') {
-    const k = u.searchParams.get('k') || ''
-    const pp = (u.searchParams.get('p') || '').trim()
-    if (!['api', 'img'].includes(k)) {
-      return json(res, 400, { ok: false, error: 'bad kind' }, corsHeaders(req))
-    }
-    if (k === 'api') {
-      // vichan 标准 JSON API 端点白名单（该站串 JSON 走 res/<id>.json 而非 thread/<id>.json，实测；
-      // 版面 slug 含大写如 TK/Yui，白名单按大小写敏感放行）
-      if (!/^[A-Za-z0-9]{1,20}\/(?:threads|catalog|pages)\.json$/.test(pp)
-        && !/^[A-Za-z0-9]{1,20}\/(?:\d{1,3}|res\/\d{1,12})\.json$/.test(pp)) {
-        return json(res, 400, { ok: false, error: 'bad api path' }, corsHeaders(req))
-      }
-    } else {
-      // 帖子附件（thumb/src）与国别旗帜图标
-      if (!/^[A-Za-z0-9]{1,20}\/(?:thumb|src)\/[\w.+-]+\.(?:jpe?g|png|gif|webp|mp4|webm|mp3|pdf)$/i.test(pp)
-        && !/^assets\/countryballs\/[\w]+\.(?:png|gif)$/i.test(pp)) {
-        return json(res, 400, { ok: false, error: 'bad img path' }, corsHeaders(req))
-      }
-    }
-    if (verifyToken('bili', req.headers['x-sg-bili']) !== `c233.${k}.${pp}`) {
-      return json(res, 401, { ok: false, error: 'bad c233 token' }, corsHeaders(req))
-    }
-    try {
-      const r = await fetch(`https://x.1145141919810.org/${pp}`, {
-        headers: {
-          'User-Agent': X_UA,
-          'Accept': k === 'api' ? 'application/json, */*;q=0.8' : 'image/avif,image/webp,image/*,*/*;q=0.8',
-          'Referer': 'https://x.1145141919810.org/',
-        },
-        signal: AbortSignal.timeout(20000),
-      })
-      if (k === 'api') {
-        const buf = Buffer.from(await r.arrayBuffer())
-        res.writeHead(r.status, {
-          'Content-Type': 'application/json; charset=utf-8',
-          'Cache-Control': 'no-store',
-          ...corsHeaders(req),
-        })
-        return res.end(buf)
-      }
-      if (!r.ok || !r.body) {
-        return json(res, 502, { ok: false, error: `image upstream ${r.status}` }, corsHeaders(req))
-      }
-      res.writeHead(r.status, {
-        'Content-Type': r.headers.get('content-type') || 'image/jpeg',
-        'Cache-Control': 'private, max-age=86400',
-        'X-Robots-Tag': 'noindex, nofollow',
-        ...corsHeaders(req),
-      })
-      return Readable.fromWeb(r.body).pipe(res)
-    } catch (e) {
-      return json(res, 502, { ok: false, error: `c233 fetch failed: ${e && e.message ? e.message : e}` }, corsHeaders(req))
     }
   }
 

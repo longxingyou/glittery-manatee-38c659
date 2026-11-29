@@ -39,8 +39,18 @@
   "observability": {
     "enabled": true,
   },
+  // Cloudflare 原生限流（Workers Rate Limiting binding，零额外跳数）：
+  // 只拦评论“发/编/删”三类写操作；带 action 的上传/分片请求不进限流。
+  // /api/auth 由 zone 级 Cloudflare 速率规则保护；X岛、TTS 不在此列。
+  "ratelimits": [
+    {
+      "name": "COMMENT_WRITE_LIMITER",
+      "namespace_id": "1001",
+      "simple": { "limit": 20, "period": 60 }
+    }
+  ],
   // 每小时 :00 刷文章列表 KV 并顺带预热 Neon（SELECT 1）+ wenyuan-sync 对账。
-  // X岛搜索已走 D1 边缘读，不再为防冷启动全程保活 Neon。
+  // 前台文章/设置读 KV 快照；后台在 Neon 不可用时切 VPS 降级库（手动回灌）。
   // Neon 免费额度：每 20 分钟唤醒一次（叠加 5 分钟 auto-suspend）约 180 h/月，
   // 已烧掉本月 80% 计算额度；改为每小时一次后约 60 h/月，前台靠 HTML 边缘缓存 +
   // KV 命中，首访偶发一次 0.5~3 s 冷启动可接受。
@@ -55,15 +65,6 @@
       "id": "cefb4baf6a094e62b437af1874466fc6"
     }
   ],
-  // X岛本地搜索索引：从 Neon 迁移到 D1（5GB / 5M 读 / 10万写 / 天，无计算小时概念）。
-  // 主站只读（search/find/stats），爬虫 Worker 读写。未配置时 db/index.ts 的 shim 自动回退 Neon。
-  "d1_databases": [
-    {
-      "binding": "XDNMB_DB",
-      "database_name": "xdnmb-index",
-      "database_id": "c6253cf1-b0c7-4f0a-89e4-fc3a79ac2c91"
-    }
-  ],
   // 附件二进制存储在 Telegram 云端（经 Bot API 代理转发/取回）：
   // 完全免费、无配额、无需绑卡；分片 ≤19 MiB 绕开 bot 上传 50MB / 下载 20MB 限制。
   // 需要 secrets：TG_BOT_TOKEN（bot token）、TG_STORAGE_CHAT_ID（存文件的私有频道/群组）。
@@ -76,7 +77,9 @@
     // AK/SK 走 wrangler secret put / .dev.vars，不写在这里
     "OSCA_ENDPOINT": "https://fgws3-ocloud.ihep.ac.cn",
     "OSCA_BUCKET": "22058-ccpy-232011",
-    "OSCA_REGION": "us-east-1"
+    "OSCA_REGION": "us-east-1",
+    // Neon 降级库（VPS 网关 JSON 文档存储）；密钥走 secret DEGRADED_DB_SECRET
+    "DEGRADED_DB_URL": "https://gw.loong.me.uk"
   },
   // 敏感配置全部走 secret（wrangler secret put），不写在这里：
   //   DATABASE_URL        Neon Postgres 连接串（pooled 或直连均可）
@@ -94,5 +97,7 @@
   //                       （Brave Search API；未配置时自动回退 DuckDuckGo）
   //   OSCA_ACCESS_KEY     OSCA 对象存储 AccessKeyId（秘钥管理页获取）
   //   OSCA_SECRET_KEY     OSCA 对象存储 AccessKeySecret
+  //   DEGRADED_DB_URL     Neon 降级库地址（VPS 网关，如 https://gw.loong.me.uk）
+  //   DEGRADED_DB_SECRET  降级库共享密钥（= 网关容器 DEGRADED_DB_SECRET）
   // 本地开发由 .dev.vars 提供（已在 .gitignore 中忽略）。
 }

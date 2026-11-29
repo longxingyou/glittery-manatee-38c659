@@ -7,6 +7,7 @@ import { attachments, comments, users } from '../../db/schema.js'
 import { getEnv } from '../lib/server-env.js'
 import { safeKvDelete, TtlCache } from '../lib/cache.js'
 import { BOT_MANIFEST } from '../lib/bot-manifest.js'
+import { LESSONS, loadLessonSource } from '../lib/lessons.js'
 
 // ──────────────────────────────────────────────
 // /api/bot：给站外自动化（QQ bot）用的管理接口。
@@ -399,7 +400,54 @@ async function postsGet(body: Record<string, unknown>) {
   return { ok: true, post: { ...post, headings: markdownHeadings(post.content || '') } }
 }
 
-/** 文章：全文检索（返回命中行上下文，供长文定位） */
+type SearchHit = {
+  slug: string
+  title: string
+  status: string
+  date: string
+  kind: string
+  url: string
+  matches: { line: number; text: string }[]
+}
+
+/** 行匹配：在 Markdown 源里找最多 3 处命中行（大小写无关），供长文定位 */
+function matchLines(md: string, q: string): { line: number; text: string }[] {
+  const out: { line: number; text: string }[] = []
+  const lines = md.split(/\r?\n/)
+  for (let i = 0; i < lines.length && out.length < 3; i++) {
+    const line = lines[i]
+    if (!line || !line.toLowerCase().includes(q)) continue
+    out.push({ line: i + 1, text: line.trim().slice(0, 200) })
+  }
+  return out
+}
+
+/** 化学命名法专题（book==='chem-nom'）：LESSONS 元数据 + Markdown 源行匹配。
+ *  专题是仓库静态文件，不在 posts 表里，故单独走 loadLessonSource 取正文。 */
+async function searchChemLessons(q: string): Promise<SearchHit[]> {
+  const items = LESSONS.filter((m) => m.book === 'chem-nom')
+  const hits = await Promise.all(items.map(async (les): Promise<SearchHit | null> => {
+    const slug = les.id.replace(/^cn-/, '')
+    const md = (await loadLessonSource(les.file)) ?? ''
+    const matches = matchLines(md, q)
+    const titleHit = `${les.title} ${les.hint}`.toLowerCase().includes(q)
+    if (!matches.length && !titleHit) return null
+    return {
+      slug,
+      title: les.title,
+      status: 'published',
+      date: '',
+      kind: 'chem-nomenclature',
+      url: `/chem-nomenclature/${slug}`,
+      matches,
+    }
+  }))
+  return hits.filter((h): h is SearchHit => h !== null)
+}
+
+/** 文章 / 专题：全文检索（返回命中行上下文，供长文定位）。
+ *  覆盖数据库文章 + 静态文章 + 化学命名法专题；每条结果带 kind 与 url，
+ *  外部 bot 可据此拼出正确跳转（post → /posts/<slug>，专题 → /chem-nomenclature/<slug>）。 */
 async function postsSearch(body: Record<string, unknown>) {
   const p = z.object({
     q: z.string().trim().min(1).max(100),
@@ -409,41 +457,43 @@ async function postsSearch(body: Record<string, unknown>) {
   const q = p.data.q.toLowerCase()
   const limit = p.data.limit ?? 20
 
-  const [dbRows, published] = await Promise.all([
+  const [dbRows, published, chemHits] = await Promise.all([
     dbApi.listDbPosts(true, true).catch(() => []),
     dbApi.listPublishedPostsDetailed(15_000, true)
       .then((r) => r.posts)
       .catch(() => []),
+    searchChemLessons(q).catch(() => []),
   ])
   // 静态文章先入表，库内文章覆盖同 slug（库里是最新稿，且含草稿）
   const bySlug = new Map<string, (typeof published)[number]>()
   for (const post of published) bySlug.set(post.slug, post)
   for (const post of dbRows) bySlug.set(post.slug, post)
 
-  const results: {
-    slug: string
-    title: string
-    status: string
-    date: string
-    matches: { line: number; text: string }[]
-  }[] = []
+  const results: SearchHit[] = []
 
   for (const post of bySlug.values()) {
-    const lines = (post.content || '').split(/\r?\n/)
-    const matches: { line: number; text: string }[] = []
-    for (let i = 0; i < lines.length && matches.length < 3; i++) {
-      const line = lines[i]
-      if (!line || !line.toLowerCase().includes(q)) continue
-      matches.push({ line: i + 1, text: line.trim().slice(0, 200) })
-    }
+    const matches = matchLines(post.content || '', q)
     const titleHit = `${post.title} ${post.summary || ''}`.toLowerCase().includes(q)
     if (!matches.length && !titleHit) continue
-    results.push({ slug: post.slug, title: post.title, status: post.status, date: post.date, matches })
+    results.push({
+      slug: post.slug,
+      title: post.title,
+      status: post.status,
+      date: post.date,
+      kind: 'post',
+      url: `/posts/${post.slug}`,
+      matches,
+    })
   }
 
+  // 化学命名法专题命中并入同一结果集
+  for (const hit of chemHits) results.push(hit)
+
+  // 排序：正文命中 > 仅标题命中；同档按命中处数多者优先，再按日期倒序（专题无日期排最后）
   results.sort(
     (a, b) =>
       Number(b.matches.length > 0) - Number(a.matches.length > 0) ||
+      b.matches.length - a.matches.length ||
       (b.date || '').localeCompare(a.date || ''),
   )
   return { ok: true, total: results.length, results: results.slice(0, limit) }

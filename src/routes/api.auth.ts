@@ -17,6 +17,8 @@ import { getEnv, getPublicOrigin } from '../lib/server-env.js'
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
 const CONFIRM_TTL_MS = 24 * 60 * 60 * 1000
 const RESET_TTL_MS = 60 * 60 * 1000
+// Neon 不可达时对访客的统一提示（不暴露内部实现细节）
+const DB_DOWN_MESSAGE = '数据库暂时不可用，评论与登录等功能已暂停，稍后会自动恢复。'
 
 type AuthUser = { id: string; email: string; name: string }
 
@@ -134,6 +136,7 @@ async function handleConfirm(request: Request): Promise<Response> {
       .set({ confirmedAt: new Date(), confirmTokenHash: null, confirmExpires: null })
       .where(eq(dbApi.schema.users.id, row.id))
     dbApi.invalidateUserCache(row.id)
+    await dbApi.syncAuthFallbackIfAdmin(row.email)
     const cookie = await issueCookieFor(row.id, row.email, secure)
     return redirectWithCookie('/?notice=email-confirmed', origin, cookie)
   } catch (e) {
@@ -210,24 +213,42 @@ async function handleLogin(body: unknown, secure: boolean): Promise<Response> {
   // 原来无条件 ensureSchema()（~40 条 DDL 批处理）是冷启动登录慢的主因。
   // withDbRetry：CF→Neon 长尾挂起/偶发 fetch failed 时，9s 超时后重试一次，
   // 避免登录请求挂到 60-90s 再返回 Failed query。
-  const row = await dbApi.readWithSchemaFallback(() =>
-    dbApi.withDbRetry(
-      () =>
-        dbApi
-          .useDb()
-          .select()
-          .from(dbApi.schema.users)
-          .where(eq(dbApi.schema.users.email, email))
-          .limit(1)
-          .then((r) => r[0]),
-      { timeoutMs: 9000 },
-    ))
+  let row: typeof dbApi.schema.users.$inferSelect | undefined
+  try {
+    row = await dbApi.readWithSchemaFallback(() =>
+      dbApi.withDbRetry(
+        () =>
+          dbApi
+            .useDb()
+            .select()
+            .from(dbApi.schema.users)
+            .where(eq(dbApi.schema.users.email, email))
+            .limit(1)
+            .then((r) => r[0]),
+        { timeoutMs: 9000 },
+      ))
+  } catch {
+    // Neon 不可达（如免费计算额度耗尽）：管理员按 D1 镜像校验，其余账户无法登录
+    const fb = await dbApi.verifyFallbackLogin(email, parsed.data.password)
+    if (!fb) return json({ error: DB_DOWN_MESSAGE, code: 'DB_UNAVAILABLE' }, 503)
+    if ('error' in fb) return json({ error: '邮箱或密码不正确。' }, 401)
+    let cookie: string
+    try {
+      // D1 里必须同时有签名密钥镜像，否则无法签发会话（此时提示先恢复数据库再登录）
+      cookie = await issueCookieFor(fb.id, fb.email, secure)
+    } catch {
+      return json({ error: DB_DOWN_MESSAGE, code: 'DB_UNAVAILABLE' }, 503)
+    }
+    return json({ user: { id: fb.id, email: fb.email, name: fb.name }, fallback: true }, 200, cookie)
+  }
   if (!row) return json({ error: '邮箱或密码不正确。' }, 401)
   const ok = await dbApi.verifyPassword(parsed.data.password, row.passwordSalt, row.passwordHash)
   if (!ok) return json({ error: '邮箱或密码不正确。' }, 401)
   if (!row.confirmedAt) {
     return json({ error: '邮箱尚未验证，请先查收验证邮件完成激活。', needConfirm: true }, 403)
   }
+  // 管理员登录成功后刷新 D1 快照，保证紧急兜底时密码与密钥是最新的
+  await dbApi.syncAuthFallbackIfAdmin(row.email)
   const cookie = await issueCookieFor(row.id, row.email, secure)
   return json({ user: { id: row.id, email: row.email, name: row.displayName || row.email.split('@')[0] } }, 200, cookie)
 }
@@ -289,6 +310,7 @@ async function handleReset(body: unknown, secure: boolean): Promise<Response> {
     })
     .where(eq(dbApi.schema.users.id, row.id))
   dbApi.invalidateUserCache(row.id)
+  await dbApi.syncAuthFallbackIfAdmin(row.email)
   const cookie = await issueCookieFor(row.id, row.email, secure)
   return json({ user: { id: row.id, email: row.email, name: row.displayName || row.email.split('@')[0] } }, 200, cookie)
 }
@@ -304,6 +326,7 @@ async function handleChangePassword(body: unknown): Promise<Response> {
     .update(dbApi.schema.users)
     .set({ passwordHash: hash, passwordSalt: salt })
     .where(eq(dbApi.schema.users.id, user.id))
+  await dbApi.syncAuthFallbackIfAdmin(user.email)
   return json({ ok: true })
 }
 

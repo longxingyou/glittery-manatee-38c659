@@ -1,19 +1,25 @@
 import { drizzle } from 'drizzle-orm/neon-http'
 import { neon } from '@neondatabase/serverless'
-import { desc, eq, sql, and, or, ne, inArray, isNull, ilike } from 'drizzle-orm'
+import { desc, eq, sql, and, ne, inArray, isNull, ilike } from 'drizzle-orm'
 import { getCookie } from '@tanstack/react-start/server'
 import { allPosts } from 'content-collections'
 
 import * as schema from './schema.js'
-import { getEnv, getWorkerOrigin } from '../src/lib/server-env.js'
 import {
-  searchXdnmbIndexD1,
-  findXdnmbThreadByPostIdD1,
-  getXdnmbIndexStatsD1,
-  getXdnmbIndexThreadD1,
-  settingsSetUserhashD1,
-  type D1Database,
-} from './d1.js'
+  clearNeonDown,
+  degradedConfigured,
+  degradedGet,
+  degradedHealth,
+  degradedPut,
+  getForcedMode,
+  isDegradedActive,
+  isNeonUnavailableError,
+  setForcedMode,
+  withDegradedRead,
+  withDegradedWrite,
+  type DegradedMode,
+} from './degraded.js'
+import { getEnv, getWorkerOrigin, runInBackground } from '../src/lib/server-env.js'
 import { TtlCache, safeKvGet, safeKvPut, safeKvDelete, edgeCacheDelete } from '../src/lib/cache.js'
 import {
   deleteAttachmentFiles,
@@ -60,6 +66,14 @@ export function withDbTimeout<T>(promise: Promise<T>, ms: number, label: string)
     timer = setTimeout(() => reject(new Error(`${label}超时（>${ms / 1000}s），数据库可能正在冷启动`)), ms)
   })
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
+}
+
+/**
+ * 判断一个错误是否更像「数据库不可达」而不是业务/代码错误。
+ * 仅用于把接口响应从 500 改成更准确的 503 + 友好提示（不影响降级逻辑）。
+ */
+export function isDbUnavailableError(e: unknown): boolean {
+  return isNeonUnavailableError(e)
 }
 
 /**
@@ -224,6 +238,8 @@ export async function warmupDb(refreshCache = true): Promise<void> {
     // 用 10s 超时 + 1 次重试（10s+0.3s+10s=20.3s），确保在预算内完成并写入 KV。
     await listPublishedPostsDetailed(10_000, false, true)
   } catch { /* KV 刷新失败不影响下次 cron */ }
+  // 3. 把 X 岛降级期积压的离线修改补写回 Neon（无 pending 时几乎零成本）
+  try { await flushXdnmbPending() } catch { /* 下次 cron 再试 */ }
 }
 
 // 幂等建表（内部版，传入客户端调用；之前导出的 ensureSchema 保持兼容）
@@ -410,46 +426,6 @@ const schemaStatements = [
       cookie_name TEXT NOT NULL DEFAULT '',
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )`,
-    // X 岛本地搜索索引（爬虫填充）：threads=主楼，posts=楼层含 thread_id 反查
-    // 解决 >>No.xxx 直跳与全论坛搜索（比 nmb-search 覆盖面广）
-    sql`CREATE TABLE IF NOT EXISTS xdnmb_index_threads (
-      id BIGINT PRIMARY KEY,
-      fid BIGINT,
-      title TEXT NOT NULL DEFAULT '',
-      content TEXT NOT NULL DEFAULT '',
-      reply_count INTEGER NOT NULL DEFAULT 0,
-      last_reply_id BIGINT NOT NULL DEFAULT 0,
-      sage INTEGER NOT NULL DEFAULT 0,
-      admin INTEGER NOT NULL DEFAULT 0,
-      indexed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )`,
-    sql`CREATE INDEX IF NOT EXISTS xdnmb_index_threads_fid_idx ON xdnmb_index_threads (fid)`,
-    sql`CREATE TABLE IF NOT EXISTS xdnmb_index_posts (
-      id BIGINT PRIMARY KEY,
-      thread_id BIGINT NOT NULL,
-      content TEXT NOT NULL DEFAULT '',
-      user_hash TEXT NOT NULL DEFAULT '',
-      now TEXT NOT NULL DEFAULT '',
-      sage INTEGER NOT NULL DEFAULT 0,
-      admin INTEGER NOT NULL DEFAULT 0,
-      indexed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )`,
-    sql`CREATE INDEX IF NOT EXISTS xdnmb_index_posts_thread_idx ON xdnmb_index_posts (thread_id)`,
-    sql`CREATE INDEX IF NOT EXISTS xdnmb_index_posts_now_idx ON xdnmb_index_posts (now)`,
-    // 爬虫游标：每条 timeline/forum 的爬取进度（kind + target_id 联合主键）
-    sql`CREATE TABLE IF NOT EXISTS xdnmb_index_cursors (
-      kind TEXT NOT NULL,
-      target_id TEXT NOT NULL,
-      page INTEGER NOT NULL DEFAULT 1,
-      round INTEGER NOT NULL DEFAULT 0,
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      PRIMARY KEY (kind, target_id)
-    )`,
-    // pg_trgm 让中文 ILIKE 全文搜索快（Neon 默认支持）
-    sql`CREATE EXTENSION IF NOT EXISTS pg_trgm`,
-    sql`CREATE INDEX IF NOT EXISTS xdnmb_index_posts_content_trgm ON xdnmb_index_posts USING GIN (content gin_trgm_ops)`,
-    sql`CREATE INDEX IF NOT EXISTS xdnmb_index_threads_content_trgm ON xdnmb_index_threads USING GIN (content gin_trgm_ops)`,
-    sql`CREATE INDEX IF NOT EXISTS xdnmb_index_threads_title_trgm ON xdnmb_index_threads USING GIN (title gin_trgm_ops)`,
     sql`INSERT INTO settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING`,
     // 网络工具分享链接（token/绑定密钥只存 SHA-256 哈希）
     sql`CREATE TABLE IF NOT EXISTS net_share_links (
@@ -686,23 +662,51 @@ export async function verifyToken<T extends Record<string, unknown>>(
 // （getSettingsRow 的懒加载 / mock 回退版本在下面的 admin 鉴权段附近定义）
 // ============================================================
 
+const DEFAULT_ADMIN_SETTINGS: AdminSettings = {
+  siteTitle: DEFAULT_SITE_TITLE,
+  siteDescription: DEFAULT_SITE_DESCRIPTION,
+  customCss: '',
+  adminEmails: '',
+  bannedWords: '',
+}
+
+async function degradedAdminSettings(): Promise<AdminSettings> {
+  return degradedGet<AdminSettings>('settings', DEFAULT_ADMIN_SETTINGS)
+}
+
 export async function getPublicSettings(): Promise<SiteSettings> {
-  const row = await getSettingsRow()
-  return {
-    siteTitle: row.siteTitle || DEFAULT_SITE_TITLE,
-    siteDescription: row.siteDescription || DEFAULT_SITE_DESCRIPTION,
-    customCss: row.customCss || '',
+  if (await isDegradedActive()) {
+    const s = await degradedAdminSettings()
+    return { siteTitle: s.siteTitle, siteDescription: s.siteDescription, customCss: s.customCss }
+  }
+  try {
+    const row = await getSettingsRow()
+    return {
+      siteTitle: row.siteTitle || DEFAULT_SITE_TITLE,
+      siteDescription: row.siteDescription || DEFAULT_SITE_DESCRIPTION,
+      customCss: row.customCss || '',
+    }
+  } catch (e) {
+    if (!degradedConfigured()) throw e
+    const s = await degradedAdminSettings()
+    return { siteTitle: s.siteTitle, siteDescription: s.siteDescription, customCss: s.customCss }
   }
 }
 
 export async function getAdminSettings(): Promise<AdminSettings> {
-  const row = await getSettingsRow()
-  return {
-    siteTitle: row.siteTitle || DEFAULT_SITE_TITLE,
-    siteDescription: row.siteDescription || DEFAULT_SITE_DESCRIPTION,
-    customCss: row.customCss || '',
-    adminEmails: row.adminEmails || '',
-    bannedWords: row.bannedWords || '',
+  if (await isDegradedActive()) return degradedAdminSettings()
+  try {
+    const row = await getSettingsRow()
+    return {
+      siteTitle: row.siteTitle || DEFAULT_SITE_TITLE,
+      siteDescription: row.siteDescription || DEFAULT_SITE_DESCRIPTION,
+      customCss: row.customCss || '',
+      adminEmails: row.adminEmails || '',
+      bannedWords: row.bannedWords || '',
+    }
+  } catch (e) {
+    if (!degradedConfigured()) throw e
+    return degradedAdminSettings()
   }
 }
 
@@ -712,40 +716,66 @@ export async function saveAdminSettings(input: AdminSettings, actor?: string) {
   const trimmedTitle = input.siteTitle.trim().slice(0, 120)
   const trimmedDesc = input.siteDescription.trim().slice(0, 500)
   const trimmedBanned = input.bannedWords.trim().slice(0, 5000)
-  await useDb()
-    .insert(schema.settings)
-    .values({
-      id: 1,
-      siteTitle: trimmedTitle || null,
-      siteDescription: trimmedDesc || null,
-      customCss: input.customCss.slice(0, 100_000) || null,
-      adminEmails: input.adminEmails.trim().slice(0, 2000) || null,
-      bannedWords: trimmedBanned || null,
-      updatedAt: sql`NOW()`,
-    })
-    .onConflictDoUpdate({
-      target: schema.settings.id,
-      set: {
-        siteTitle: trimmedTitle || null,
-        siteDescription: trimmedDesc || null,
-        customCss: input.customCss.slice(0, 100_000) || null,
-        adminEmails: input.adminEmails.trim().slice(0, 2000) || null,
-        bannedWords: trimmedBanned || null,
-        updatedAt: sql`NOW()`,
-      },
-    })
-  return getAdminSettings()
+  const next: AdminSettings = {
+    siteTitle: trimmedTitle || DEFAULT_SITE_TITLE,
+    siteDescription: trimmedDesc || DEFAULT_SITE_DESCRIPTION,
+    customCss: input.customCss.slice(0, 100_000),
+    adminEmails: input.adminEmails.trim().slice(0, 2000),
+    bannedWords: trimmedBanned,
+  }
+  const saved = await withDegradedWrite(
+    async () => {
+      await useDb()
+        .insert(schema.settings)
+        .values({
+          id: 1,
+          siteTitle: trimmedTitle || null,
+          siteDescription: trimmedDesc || null,
+          customCss: input.customCss.slice(0, 100_000) || null,
+          adminEmails: input.adminEmails.trim().slice(0, 2000) || null,
+          bannedWords: trimmedBanned || null,
+          updatedAt: sql`NOW()`,
+        })
+        .onConflictDoUpdate({
+          target: schema.settings.id,
+          set: {
+            siteTitle: trimmedTitle || null,
+            siteDescription: trimmedDesc || null,
+            customCss: input.customCss.slice(0, 100_000) || null,
+            adminEmails: input.adminEmails.trim().slice(0, 2000) || null,
+            bannedWords: trimmedBanned || null,
+            updatedAt: sql`NOW()`,
+          },
+        })
+      _settingsCache = null
+      return next
+    },
+    async () => {
+      await degradedPut('settings', next)
+      return next
+    },
+  )
+  // 写穿镜像：Neon 正常时也保留一份最新设置，下一次额度耗尽可直接编辑
+  runInBackground(degradedPut('settings', saved))
+  return saved
 }
 
 export async function getTokenSecret(): Promise<string> {
-  const row = await getSettingsRow()
-  if (row.tokenSecret) return row.tokenSecret
-  const secret = randomHex(32)
-  await useDb()
-    .update(schema.settings)
-    .set({ tokenSecret: secret, updatedAt: sql`NOW()` })
-    .where(eq(schema.settings.id, 1))
-  return secret
+  try {
+    const row = await getSettingsRow()
+    if (row.tokenSecret) return row.tokenSecret
+    const secret = randomHex(32)
+    await useDb()
+      .update(schema.settings)
+      .set({ tokenSecret: secret, updatedAt: sql`NOW()` })
+      .where(eq(schema.settings.id, 1))
+    return secret
+  } catch (e) {
+    // Neon 不可达（如免费计算额度耗尽）：用 KV 兜底快照里的同一份密钥继续校验已有会话
+    const fallback = await fallbackTokenSecret()
+    if (fallback) return fallback
+    throw e
+  }
 }
 
 // ============================================================
@@ -874,12 +904,17 @@ export function invalidateUserCache(userId?: string) {
 export async function getCurrentUser(): Promise<CurrentUser | null> {
   const token = readAuthToken()
   if (!token || !isDbConfigured()) return null
+  let payload: AuthTokenPayload | null = null
   try {
     const secret = await getTokenSecret()
-    const payload = await verifyToken<AuthTokenPayload>(token, secret)
-    if (!payload?.sub || !payload.email) return null
-    const hit = _userCache.get(payload.sub)
-    if (hit && Date.now() - hit.at < USER_CACHE_TTL) return hit.user
+    payload = await verifyToken<AuthTokenPayload>(token, secret)
+  } catch {
+    return null
+  }
+  if (!payload?.sub || !payload.email) return null
+  const hit = _userCache.get(payload.sub)
+  if (hit && Date.now() - hit.at < USER_CACHE_TTL) return hit.user
+  try {
     const [row] = await useDb()
       .select()
       .from(schema.users)
@@ -895,7 +930,17 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
     _userCache.set(row.id, { at: Date.now(), user })
     return user
   } catch {
-    return null
+    // Neon 不可达：KV 快照里只镜像管理员，因此额度耗尽期间仅管理员会话继续有效
+    const fb = await fallbackUserById(payload.sub)
+    if (!fb || !fb.confirmedAt) return null
+    const user: CurrentUser = {
+      id: fb.id,
+      email: fb.email,
+      name: fb.displayName || fb.email.split('@')[0]!,
+    }
+    if (_userCache.size > 1000) _userCache.clear()
+    _userCache.set(fb.id, { at: Date.now(), user })
+    return user
   }
 }
 
@@ -936,6 +981,140 @@ export async function requireAdminEmail(email: string, message?: string) {
   if (!all.has(email.toLowerCase())) {
     throw new Error(message || `邮箱 ${email} 不在管理员名单内。`)
   }
+}
+
+// ============================================================
+// 认证兜底（Neon 计算额度耗尽 / 不可达时，管理员仍可登录）
+// ============================================================
+// 认证兜底快照（管理员账户 + JWT 密钥 → KV）
+// ============================================================
+// 用 SG_CACHE（KV）而不是独立数据库：
+// - 只镜像「已确认的管理员」账户，不复制全站用户；
+// - 每次同步只写 1 个键（约 24 次/天，远低于 KV 1000 次/天写配额）；
+// - 读取只在 Neon 不可达时发生（登录 / 会话校验回退）；
+// - 密码哈希与盐按原样存储，校验逻辑不变（PBKDF2）。
+
+type FallbackUser = {
+  id: string
+  email: string
+  passwordHash: string
+  passwordSalt: string
+  displayName: string
+  confirmedAt: string | null
+}
+
+type AuthFallbackSnapshot = {
+  updatedAt: string
+  tokenSecret: string | null
+  users: FallbackUser[]
+}
+
+const AUTH_FALLBACK_KEY = 'auth:fallback:v1'
+const AUTH_FALLBACK_TTL = 90 * 24 * 60 * 60 // 90 天；cron 每小时刷新
+
+function authFallbackKv() {
+  return getEnv().SG_CACHE
+}
+
+async function readAuthFallback(): Promise<AuthFallbackSnapshot | null> {
+  try {
+    // force=true：熔断时也尝试一次，否则 Neon 故障时读不到兜底快照
+    const raw = await safeKvGet(authFallbackKv(), AUTH_FALLBACK_KEY, true)
+    if (!raw) return null
+    const snap = JSON.parse(raw) as AuthFallbackSnapshot
+    if (!snap || !Array.isArray(snap.users)) return null
+    return snap
+  } catch {
+    return null
+  }
+}
+
+async function fallbackTokenSecret(): Promise<string | null> {
+  return (await readAuthFallback())?.tokenSecret ?? null
+}
+
+async function fallbackUserById(id: string): Promise<FallbackUser | null> {
+  const snap = await readAuthFallback()
+  return snap?.users.find((u) => u.id === id) ?? null
+}
+
+async function fallbackUserByEmail(email: string): Promise<FallbackUser | null> {
+  const target = email.toLowerCase()
+  const snap = await readAuthFallback()
+  return snap?.users.find((u) => u.email.toLowerCase() === target) ?? null
+}
+
+/**
+ * 把管理员账户与 JWT 密钥镜像到 KV。Neon 不可用时本函数会失败并返回 ok:false。
+ * 管理员名单来自 env.ADMIN_EMAILS + settings.adminEmails，与 requireAdmin 判定一致。
+ */
+export async function syncAuthFallback(): Promise<{ ok: boolean; users?: number; error?: string }> {
+  if (!isDbConfigured()) return { ok: false, error: '未配置 Neon' }
+  const kv = authFallbackKv()
+  if (!kv) return { ok: false, error: '未配置 KV（SG_CACHE）' }
+  try {
+    const settingsRow = await tryGetSettingsRowReadonly()
+    const admins = adminEmailsAll(settingsRow)
+    // 名单为空时不清空快照：可能是 settings 读失败或确实没配管理员，保留旧快照更安全
+    if (admins.size === 0) return { ok: false, error: '管理员名单为空，跳过同步' }
+
+    const rows = await useDb()
+      .select()
+      .from(schema.users)
+      .where(inArray(schema.users.email, Array.from(admins)))
+    const users: FallbackUser[] = rows
+      .filter((r) => r.confirmedAt != null && admins.has(r.email.toLowerCase()))
+      .map((r) => ({
+        id: r.id,
+        email: r.email.toLowerCase(),
+        passwordHash: r.passwordHash,
+        passwordSalt: r.passwordSalt,
+        displayName: r.displayName || '',
+        confirmedAt: r.confirmedAt ? r.confirmedAt.toISOString() : null,
+      }))
+    // 查不到任何已确认管理员时保留旧快照，避免一次异常查询把兜底写空
+    if (users.length === 0) return { ok: false, error: '未找到已确认的管理员，保留旧快照' }
+
+    const previous = await readAuthFallback()
+    const secret = settingsRow?.tokenSecret || previous?.tokenSecret || null
+    const snapshot: AuthFallbackSnapshot = { updatedAt: new Date().toISOString(), tokenSecret: secret, users }
+    const written = await safeKvPut(kv, AUTH_FALLBACK_KEY, JSON.stringify(snapshot), AUTH_FALLBACK_TTL)
+    return written ? { ok: true, users: users.length } : { ok: false, error: 'KV 写入失败' }
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '同步失败' }
+  }
+}
+
+/** 仅当该邮箱是管理员时同步，避免普通用户登录触发全量快照 */
+export async function syncAuthFallbackIfAdmin(email: string): Promise<void> {
+  try {
+    const all = adminEmailsAll(await tryGetSettingsRowReadonly())
+    if (!all.has(email.toLowerCase())) return
+    await syncAuthFallback()
+  } catch {
+    /* 同步失败不影响登录 */
+  }
+}
+
+/**
+ * 兜底登录：Neon 不可达时按 KV 快照校验管理员密码。
+ * 返回 null 表示快照里没有该账户（非管理员或从未同步）。
+ */
+export async function verifyFallbackLogin(
+  email: string,
+  password: string,
+): Promise<CurrentUser | { error: 'bad-password' } | null> {
+  const row = await fallbackUserByEmail(email)
+  if (!row) return null
+  if (!row.confirmedAt) return null
+  const ok = await verifyPassword(password, row.passwordSalt, row.passwordHash)
+  if (!ok) return { error: 'bad-password' }
+  return { id: row.id, email: row.email, name: row.displayName || row.email.split('@')[0]! }
+}
+
+/** 当前是否具备兜底能力（供后台状态展示） */
+export function authFallbackAvailable(): boolean {
+  return authFallbackKv() != null
 }
 
 // ============================================================
@@ -1046,19 +1225,29 @@ export async function listDbPosts(includeDrafts = true, includeContent = false, 
     createdAt: schema.posts.createdAt,
     updatedAt: schema.posts.updatedAt,
   }
-  return readWithSchemaFallback(() =>
-    withDbRetry(
-      () =>
-        (includeDrafts
-          ? useDb().select(baseCols).from(schema.posts).orderBy(desc(schema.posts.date), desc(schema.posts.id))
-          : useDb()
-              .select(baseCols)
-              .from(schema.posts)
-              .where(eq(schema.posts.status, 'published'))
-              .orderBy(desc(schema.posts.date), desc(schema.posts.id)))
-          .then((rows) => rows.map(mapDbPost)),
-      { timeoutMs },
-    ))
+  const fromDegraded = async (): Promise<PostData[]> => {
+    const all = await degradedGet<PostData[]>('posts', [])
+    const list = includeDrafts ? all : all.filter((p) => p.status === 'published')
+    return includeContent ? list : list.map((p) => ({ ...p, content: '' }))
+  }
+  return withDegradedRead(
+    () =>
+      readWithSchemaFallback(() =>
+        withDbRetry(
+          () =>
+            (includeDrafts
+              ? useDb().select(baseCols).from(schema.posts).orderBy(desc(schema.posts.date), desc(schema.posts.id))
+              : useDb()
+                  .select(baseCols)
+                  .from(schema.posts)
+                  .where(eq(schema.posts.status, 'published'))
+                  .orderBy(desc(schema.posts.date), desc(schema.posts.id)))
+              .then((rows) => rows.map(mapDbPost)),
+          // 公开 SSR / cron 用短超时且不重试；只有客户端补拉（≥20s）才允许一次重试
+          { timeoutMs, retries: timeoutMs >= 20_000 ? 1 : 0 },
+        )),
+    fromDegraded,
+  )
 }
 
 // 已发布列表缓存：悬停预取（翻译组 siblings 会调 publishedPostsFn）
@@ -1071,7 +1260,21 @@ const PUBLISHED_KV_TTL = 7_200_000 // KV：2 小时（cron 每小时刷新）
 // 降级结果的缓存 TTL 更短：SSR 降级后客户端补拉通常在几秒内发起，
 // 若仍命中降级缓存，用户会持续看不到 DB 文章。3s 后强制重查 Neon。
 const PUBLISHED_DEGRADED_TTL = 3_000
+// 断库快照：DB 刷新成功时另存一份长 TTL 副本，Neon 不可达时用它继续渲染，
+// 避免「DB 只存于动态文章」在缓存过期后整批消失（2026-11 Neon 额度耗尽事故）。
+const PUBLISHED_STALE_KEY = 'posts:published:stale'
+const PUBLISHED_STALE_TTL_SECONDS = 30 * 24 * 60 * 60
 let publishedCache: { at: number; data: PostData[]; dbOk: boolean; ttl: number } | null = null
+
+// 站内搜索索引：静态文章由构建期生成，DB 动态文章的全文由 cron 写入 KV。
+// 搜索面板只读这份索引，不再在每次搜索时绕过缓存查 Neon。
+const SEARCH_INDEX_KEY = 'search:index:v1'
+const SEARCH_INDEX_TTL_MS = 6 * 60 * 60 * 1000
+const SEARCH_INDEX_KV_TTL_SECONDS = 7 * 24 * 60 * 60
+const SEARCH_INDEX_MAX_CONTENT = 30_000
+let searchIndexInflight: Promise<PostData[]> | null = null
+// 列表 SWR 的后台刷新去重：避免过期瞬间多个请求同时打 Neon
+let publishedRefreshInflight: Promise<unknown> | null = null
 // ── HTML 缓存键口径（必须与 worker.ts 一致）──
 // worker 的 KV 键是 `html:v=<BUILD_ID>:<pathname>`，边缘键是 `<origin><pathname>?__v=<BUILD_ID>`。
 // 这里若继续清 `html:/posts/xxx` 这种不带版本的旧键，删除会「静默无效」：
@@ -1095,15 +1298,22 @@ const edgeHtmlUrl = (origin: string, pathname: string) =>
 export function invalidatePublishedCache(slug?: string, categories?: string[]) {
   publishedCache = null
   singlePostCache.clear()
+  categoryStatsCache = null
   const kv = getEnv().SG_CACHE
+  void safeKvDelete(kv, CATEGORY_STATS_KEY)
   // KV 删除经熔断器：写额度用尽时静默跳过，旧键按 TTL 自然过期，不影响发文
   void safeKvDelete(kv, 'posts:published')
+  void safeKvDelete(kv, PUBLISHED_STALE_KEY)
+  void safeKvDelete(kv, SEARCH_INDEX_KEY)
+  // 发文/删文后后台重建搜索索引，避免下一次打开搜索面板等一次全量查询
+  runInBackground(refreshSearchIndex(true).then(() => undefined).catch(() => undefined))
   void safeKvDelete(kv, htmlKvKey('/'))
   void safeKvDelete(kv, htmlKvKey('/archive'))
   const paths = ['/', '/archive']
   if (slug) {
     void safeKvDelete(kv, htmlKvKey(`/posts/${slug}`))
     void safeKvDelete(kv, `post:${slug}`)
+    void safeKvDelete(kv, `post:stale:${slug}`)
     paths.push(`/posts/${slug}`)
   }
   for (const name of categories ?? []) {
@@ -1126,9 +1336,13 @@ export function invalidatePublishedCache(slug?: string, categories?: string[]) {
  * @param names 受影响的分类权威名（新建/改译名/删除传当前名；改名传 [旧名, 新名]）
  */
 export function invalidateCategoryHtml(names: string[] = []): void {
+  categoryStatsCache = null
   const kv = getEnv().SG_CACHE
+  void safeKvDelete(kv, CATEGORY_STATS_KEY)
   void safeKvDelete(kv, htmlKvKey('/'))
   void safeKvDelete(kv, htmlKvKey('/archive'))
+  // 分类名会出现在搜索索引结果里，改名/删除后同步失效
+  void safeKvDelete(kv, SEARCH_INDEX_KEY)
   const paths = ['/', '/archive']
   for (const raw of names) {
     const name = (raw ?? '').trim()
@@ -1160,7 +1374,7 @@ const singlePostCache = new TtlCache<PostData>(40)
  *                  SSR 保持 12s 在快速降级与容忍 Neon 抖动间取平衡。
  * @returns dbOk=false 表示 DB 部分超时/失败，data 仅含静态文章（降级结果）。
  */
-export async function listPublishedPostsDetailed(timeoutMs = 15_000, includeContent = false, forceRefresh = false): Promise<{ posts: PostData[]; dbOk: boolean }> {
+export async function listPublishedPostsDetailed(timeoutMs = 5_000, includeContent = false, forceRefresh = false): Promise<{ posts: PostData[]; dbOk: boolean }> {
   const kv = getEnv().SG_CACHE
   const kvKey = 'posts:published'
   // 1. 进程内存缓存（forceRefresh 时跳过，强制查 DB 并刷新 KV）
@@ -1180,11 +1394,26 @@ export async function listPublishedPostsDetailed(timeoutMs = 15_000, includeCont
     if (cached) {
       try {
         const parsed = JSON.parse(cached) as { posts: PostData[]; dbOk: boolean; at: number }
-        if (parsed.dbOk && Date.now() - parsed.at < PUBLISHED_KV_TTL) {
-          publishedCache = { at: parsed.at, data: parsed.posts, dbOk: true, ttl: PUBLISHED_MEM_TTL }
+        if (parsed.dbOk) {
+          // SWR：过期也先返回旧列表，后台刷新，避免冷 colo 每 2 小时重新等 Neon
+          publishedCache = { at: Date.now(), data: parsed.posts, dbOk: true, ttl: PUBLISHED_MEM_TTL }
+          if (Date.now() - parsed.at >= PUBLISHED_KV_TTL) schedulePublishedRefresh()
           return { posts: parsed.posts, dbOk: true }
         }
       } catch { /* 缓存内容损坏则忽略，降级 DB 查询 */ }
+    }
+    // KV 已过期被回收时，长 TTL 断库快照仍可直接首屏，后台再刷新
+    const stale = await safeKvGet(kv, PUBLISHED_STALE_KEY)
+    if (stale) {
+      try {
+        const parsed = JSON.parse(stale) as { posts?: PostData[] }
+        const posts = Array.isArray(parsed.posts) ? parsed.posts : []
+        if (posts.length > 0) {
+          publishedCache = { at: Date.now(), data: posts, dbOk: true, ttl: PUBLISHED_MEM_TTL }
+          schedulePublishedRefresh()
+          return { posts, dbOk: true }
+        }
+      } catch { /* 快照损坏则继续查 DB */ }
     }
   }
 
@@ -1192,6 +1421,22 @@ export async function listPublishedPostsDetailed(timeoutMs = 15_000, includeCont
   const dbPosts = await listDbPosts(false, includeContent, timeoutMs)
     .then((rows) => ({ rows, ok: true as const }))
     .catch(() => ({ rows: [] as PostData[], ok: false as const }))
+
+  // 3b. DB 失败时优先用断库快照（含动态文章），而不是只返回静态文章
+  if (!dbPosts.ok && !includeContent) {
+    const stale = await safeKvGet(kv, PUBLISHED_STALE_KEY, true)
+    if (stale) {
+      try {
+        const parsed = JSON.parse(stale) as { posts?: PostData[] }
+        const posts = Array.isArray(parsed?.posts) ? parsed.posts : []
+        if (posts.length > 0) {
+          publishedCache = { at: Date.now(), data: posts, dbOk: false, ttl: PUBLISHED_DEGRADED_TTL }
+          return { posts, dbOk: false }
+        }
+      } catch { /* 快照损坏则退回静态文章 */ }
+    }
+  }
+
   const seen = new Set(dbPosts.rows.map((p) => p.slug))
   const merged = [
     ...dbPosts.rows,
@@ -1205,15 +1450,95 @@ export async function listPublishedPostsDetailed(timeoutMs = 15_000, includeCont
   // 正常情况下该分支几乎只由 cron（每小时）走到：用户请求在第 2 步即命中 KV。
   // safeKvPut 带熔断器 + 限额错误识别，写额度用尽时静默跳过，不影响响应。
   if (dbPosts.ok && !includeContent) {
-    await safeKvPut(kv, kvKey, JSON.stringify({ posts: merged, dbOk: true, at: Date.now() }),
-      Math.ceil(PUBLISHED_KV_TTL / 1000))
+    const payload = JSON.stringify({ posts: merged, dbOk: true, at: Date.now() })
+    await safeKvPut(kv, kvKey, payload, Math.ceil(PUBLISHED_KV_TTL / 1000))
+    // 长 TTL 快照：断库期间继续供前台渲染（30 天，每小时覆盖写一次）
+    await safeKvPut(kv, PUBLISHED_STALE_KEY, payload, PUBLISHED_STALE_TTL_SECONDS)
   }
 
   return { posts: merged, dbOk: dbPosts.ok }
 }
 
+/** 列表过期后的后台刷新（同 isolate 去重，结果写回内存/KV） */
+function schedulePublishedRefresh(): void {
+  if (publishedRefreshInflight) return
+  const task = listPublishedPostsDetailed(8_000, false, true)
+    .catch(() => undefined)
+    .finally(() => { publishedRefreshInflight = null })
+  publishedRefreshInflight = task
+  runInBackground(task)
+}
+
+/**
+ * 搜索索引：静态文章由构建期生成，DB 动态文章在这里汇总后写 KV。
+ * 搜索面板只读 KV/静态索引，避免每次搜索绕过缓存查 Neon。
+ */
+export async function refreshSearchIndex(force = false, timeoutMs = 10_000): Promise<PostData[]> {
+  if (!isDbConfigured()) return allPosts.map(mapStaticPost)
+  if (!force && searchIndexInflight) return searchIndexInflight
+  const task = (async () => {
+    const kv = getEnv().SG_CACHE
+    if (!force) {
+      const raw = await safeKvGet(kv, SEARCH_INDEX_KEY)
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw) as { at?: number; items?: PostData[] }
+          if (Array.isArray(parsed.items) && Date.now() - (parsed.at || 0) < SEARCH_INDEX_TTL_MS) return parsed.items
+        } catch { /* 损坏则重建 */ }
+      }
+    }
+    const { posts, dbOk } = await listPublishedPostsDetailed(timeoutMs, true, true).catch(() => ({
+      posts: allPosts.map(mapStaticPost),
+      dbOk: false,
+    }))
+    const items = posts.map((p) => ({ ...p, content: (p.content || '').slice(0, SEARCH_INDEX_MAX_CONTENT) }))
+    // DB 降级时不要把上一份完好索引覆盖成"仅静态"
+    if (!dbOk) {
+      const prev = await safeKvGet(kv, SEARCH_INDEX_KEY, true)
+      if (prev) {
+        try {
+          const parsed = JSON.parse(prev) as { items?: PostData[] }
+          if (Array.isArray(parsed.items) && parsed.items.length > 0) return parsed.items
+        } catch { /* ignore */ }
+      }
+    }
+    await safeKvPut(kv, SEARCH_INDEX_KEY, JSON.stringify({ at: Date.now(), items }), SEARCH_INDEX_KV_TTL_SECONDS)
+    return items
+  })()
+  searchIndexInflight = task.finally(() => { searchIndexInflight = null })
+  return searchIndexInflight
+}
+
 export async function listPublishedPosts(): Promise<PostData[]> {
   return (await listPublishedPostsDetailed()).posts
+}
+
+async function queryPublishedPostFromDb(slug: string): Promise<PostData | null> {
+  return readWithSchemaFallback(async () => {
+    const rows = await withDbRetry(
+      () => useDb()
+        .select()
+        .from(schema.posts)
+        .where(and(eq(schema.posts.slug, slug), eq(schema.posts.status, 'published')))
+        .limit(1),
+      // 公开 SSR 有界等待：暖态 <500ms；冷启动超过 4s 就交给 stale 快照
+      { timeoutMs: 4_000 },
+    )
+    return rows[0] ? mapDbPost(rows[0]) : null
+  })
+}
+
+/** 单篇 SWR 的后台刷新（不阻塞当前请求） */
+async function refreshPublishedPost(slug: string): Promise<void> {
+  try {
+    const post = await queryPublishedPostFromDb(slug)
+    if (!post) return
+    singlePostCache.set(slug, post, SINGLE_POST_MEM_TTL)
+    const kv = getEnv().SG_CACHE
+    const payload = JSON.stringify(post)
+    await safeKvPut(kv, `post:${slug}`, payload, 3600)
+    await safeKvPut(kv, `post:stale:${slug}`, payload, PUBLISHED_STALE_TTL_SECONDS)
+  } catch { /* 后台刷新失败保留旧快照 */ }
 }
 
 export async function getPublishedPost(slug: string): Promise<PostData | null> {
@@ -1239,45 +1564,59 @@ export async function getPublishedPost(slug: string): Promise<PostData | null> {
     } catch { /* 缓存内容损坏则忽略 */ }
   }
 
-  // L3：直接 SELECT，表不存在才建表重试
-  // 单条主键查询：cron 保活下暖态 <500ms，8s 超时 + 1 次重试（最坏 16.3s）已极宽容，
-  // 避免冷 colo 文章页 SSR 被长尾查询拖到 30s+（HTML 边缘缓存会兜住后续访问）
-  const post = await readWithSchemaFallback(async () => {
-    const rows = await withDbRetry(
-      () => useDb()
-        .select()
-        .from(schema.posts)
-        .where(and(eq(schema.posts.slug, slug), eq(schema.posts.status, 'published')))
-        .limit(1),
-      { timeoutMs: 8_000 },
-    )
-    return rows[0] ? mapDbPost(rows[0]) : null
-  }).catch(async () => {
+  // L2.5：长 TTL 快照存在时直接首屏，后台刷新（SWR）。
+  // 冷 colo 首次访问不必等 Neon 冷启动，旧文章内容几秒内由后台更新。
+  const longStale = await safeKvGet(kv, `post:stale:${slug}`)
+  if (longStale) {
+    try {
+      const post = JSON.parse(longStale) as PostData
+      singlePostCache.set(slug, post, SINGLE_POST_MEM_TTL)
+      runInBackground(refreshPublishedPost(slug))
+      return post
+    } catch { /* 快照损坏则继续查 DB */ }
+  }
+
+  // L3：直接 SELECT，表不存在才建表重试（4s 有界等待）
+  const post = await queryPublishedPostFromDb(slug).catch(async () => {
     // DB 超时/故障：强制读一次 KV 过期快照（stale-while-error）。
     // force=true 即使读熔断器打开也尝试，这是数据层最后防线（失败不产生费用）。
     const stale = await safeKvGet(kv, postKvKey, true)
     if (stale) {
       try { return JSON.parse(stale) as PostData } catch { /* ignore */ }
     }
+    // 再退一步：长 TTL 断库快照（7 天），让只存在于 DB 的文章在额度耗尽期间仍可阅读
+    const longStale = await safeKvGet(kv, `post:stale:${slug}`, true)
+    if (longStale) {
+      try { return JSON.parse(longStale) as PostData } catch { /* ignore */ }
+    }
     return null
   })
   // 回填内存 + KV（仅成功结果；KV 写经熔断器，限额用尽时静默跳过）
   if (post) {
     singlePostCache.set(slug, post, SINGLE_POST_MEM_TTL)
-    await safeKvPut(kv, postKvKey, JSON.stringify(post), 3600)
+    const payload = JSON.stringify(post)
+    await safeKvPut(kv, postKvKey, payload, 3600)
+    await safeKvPut(kv, `post:stale:${slug}`, payload, PUBLISHED_STALE_TTL_SECONDS)
   }
   return post
 }
 
 export async function getDbPostById(id: number): Promise<PostData | null> {
   if (!isDbConfigured()) return null
-  return readWithSchemaFallback(async () => {
-    const rows = await withDbRetry(
-      () => useDb().select().from(schema.posts).where(eq(schema.posts.id, id)).limit(1),
-      { timeoutMs: 7000 },
-    )
-    return rows[0] ? mapDbPost(rows[0]) : null
-  })
+  return withDegradedRead(
+    () =>
+      readWithSchemaFallback(async () => {
+        const rows = await withDbRetry(
+          () => useDb().select().from(schema.posts).where(eq(schema.posts.id, id)).limit(1),
+          { timeoutMs: 7000 },
+        )
+        return rows[0] ? mapDbPost(rows[0]) : null
+      }),
+    async () => {
+      const all = await degradedGet<PostData[]>('posts', [])
+      return all.find((p) => p.id === id) ?? null
+    },
+  )
 }
 
 /** 按 slug 取库内文章（含草稿）；调用方自行做管理员鉴权 */
@@ -1314,10 +1653,7 @@ export type PostSaveInput = {
   author?: string | null
 }
 
-export async function savePost(input: PostSaveInput, actor?: string): Promise<{ id: number; slug: string }> {
-  // actor：已由 /api/bot 的 Bearer 令牌认证的服务身份；不传则走浏览器 cookie 鉴权
-  if (actor) await requireAdminEmail(actor)
-  else await requireAdmin()
+async function savePostNeon(input: PostSaveInput): Promise<{ id: number; slug: string }> {
   await ensureSchema()
 
   const slug = input.slug
@@ -1450,9 +1786,7 @@ export async function setPostStatus(id: number, status: PostStatus, actor?: stri
   return { slug: row.slug }
 }
 
-export async function deletePost(id: number, actor?: string): Promise<void> {
-  if (actor) await requireAdminEmail(actor)
-  else await requireAdmin()
+async function deletePostNeon(id: number): Promise<void> {
   await ensureSchema()
   const rows = await useDb()
     .select({
@@ -1476,6 +1810,138 @@ export async function deletePost(id: number, actor?: string): Promise<void> {
   // 彩蛋随文章一并删除（表可能尚未建立，忽略错误）
   await useDb().delete(schema.postEggs).where(eq(schema.postEggs.postSlug, rows[0]!.postSlug)).catch(() => undefined)
   invalidatePublishedCache(rows[0]!.postSlug, rows[0]!.categories)
+}
+
+// ──────────────── 降级库文章读写（Level 2） ────────────────
+const DEGRADED_POSTS_NS = 'posts'
+
+/** 降级模式下改稿后，把最新已发布列表写回 KV 快照，访客无需等回灌即可看到 */
+async function publishDegradedSnapshots(all: PostData[], changedSlug?: string): Promise<void> {
+  const dbPublished = all.filter((p) => p.status === 'published')
+  const seen = new Set(dbPublished.map((p) => p.slug))
+  const merged = [
+    ...dbPublished,
+    ...allPosts.filter((p) => !seen.has(p.slug)).map(mapStaticPost),
+  ]
+  merged.sort((a, b) => b.date.localeCompare(a.date))
+  const kv = getEnv().SG_CACHE
+  const payload = JSON.stringify({ posts: merged, dbOk: true, at: Date.now() })
+  await safeKvPut(kv, 'posts:published', payload, Math.ceil(PUBLISHED_KV_TTL / 1000))
+  await safeKvPut(kv, PUBLISHED_STALE_KEY, payload, PUBLISHED_STALE_TTL_SECONDS)
+  publishedCache = null
+  singlePostCache.clear()
+  if (changedSlug) {
+    const changed = all.find((p) => p.slug === changedSlug)
+    if (changed && changed.status === 'published') {
+      await safeKvPut(kv, `post:stale:${changedSlug}`, JSON.stringify(changed), PUBLISHED_STALE_TTL_SECONDS)
+      await safeKvPut(kv, `post:${changedSlug}`, JSON.stringify(changed), 3600)
+    } else {
+      await safeKvDelete(kv, `post:stale:${changedSlug}`)
+      await safeKvDelete(kv, `post:${changedSlug}`)
+    }
+  }
+}
+
+function validatePostInput(input: PostSaveInput): {
+  slug: string
+  title: string
+  categories: string[]
+  language: PostLanguage
+  translationKey: string | null
+} {
+  const slug = input.slug
+    .toLowerCase()
+    .trim()
+    .replace(/[^\w\u4e00-\u9fa5-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 160)
+  if (!slug) throw new Error('路径（slug）不能为空。')
+  const title = input.title.trim()
+  if (!title) throw new Error('文章标题不能为空。')
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) throw new Error('日期格式必须为 YYYY-MM-DD。')
+  const categories = Array.from(new Set(input.categories.map((c) => c.trim()).filter(Boolean))).slice(0, 20)
+  for (const name of categories) {
+    if (name.length > 40) throw new Error(`分类名「${name}」过长（≤40 字符）。`)
+  }
+  const language: PostLanguage = isPostLanguage(input.language) ? input.language : 'zh'
+  const translationKey = (input.translationKey || '').trim().slice(0, 160) || null
+  if (staticSlugs().has(slug) && !input.id) {
+    throw new Error(`该路径「${slug}」已被静态文章占用，请换一个。`)
+  }
+  return { slug, title, categories, language, translationKey }
+}
+
+async function savePostDegraded(input: PostSaveInput): Promise<{ id: number; slug: string }> {
+  const { slug, title, categories, language, translationKey } = validatePostInput(input)
+  const all = await degradedGet<PostData[]>(DEGRADED_POSTS_NS, [])
+  if (all.some((p) => p.slug === slug && p.id !== input.id)) {
+    throw new Error(`路径「${slug}」已存在，请换一个。`)
+  }
+  if (translationKey && all.some((p) => p.translationKey === translationKey && p.language === language && p.id !== input.id)) {
+    throw new Error(`该语言版本已存在于翻译组「${translationKey}」中。`)
+  }
+  const content = input.content || ''
+  const now = new Date().toISOString()
+  const next: PostData = {
+    id: input.id ?? null,
+    slug,
+    title,
+    summary: input.summary.slice(0, 1000),
+    content,
+    categories,
+    date: input.date,
+    readingTime: readingTime(content),
+    status: input.status,
+    source: 'db',
+    updatedAt: now,
+    language,
+    translationKey,
+    downloadable: input.downloadable === true,
+    author: resolveAuthor(input.author),
+  }
+  let idx = input.id != null ? all.findIndex((p) => p.id === input.id) : all.findIndex((p) => p.slug === slug)
+  if (idx >= 0) {
+    next.id = all[idx]!.id ?? nextIdOf(all)
+    all[idx] = next
+  } else {
+    next.id = nextIdOf(all)
+    all.push(next)
+  }
+  await degradedPut(DEGRADED_POSTS_NS, all)
+  await publishDegradedSnapshots(all, slug)
+  return { id: next.id as number, slug }
+}
+
+function nextIdOf(all: PostData[]): number {
+  return all.reduce((max, p) => Math.max(max, Number(p.id) || 0), 0) + 1
+}
+
+async function deletePostDegraded(id: number): Promise<void> {
+  const all = await degradedGet<PostData[]>(DEGRADED_POSTS_NS, [])
+  const hit = all.find((p) => p.id === id)
+  if (!hit) return
+  const rest = all.filter((p) => p.id !== id)
+  await degradedPut(DEGRADED_POSTS_NS, rest)
+  await publishDegradedSnapshots(rest, hit.slug)
+}
+
+export async function savePost(input: PostSaveInput, actor?: string): Promise<{ id: number; slug: string }> {
+  // actor：已由 /api/bot 的 Bearer 令牌认证的服务身份；不传则走浏览器 cookie 鉴权
+  if (actor) await requireAdminEmail(actor)
+  else await requireAdmin()
+  return withDegradedWrite(
+    () => savePostNeon(input),
+    () => savePostDegraded(input),
+  )
+}
+
+export async function deletePost(id: number, actor?: string): Promise<void> {
+  if (actor) await requireAdminEmail(actor)
+  else await requireAdmin()
+  await withDegradedWrite(
+    () => deletePostNeon(id),
+    () => deletePostDegraded(id),
+  )
 }
 
 // ============================================================
@@ -1590,6 +2056,43 @@ export function listAllStaticCategoryNames(): string[] {
   return Array.from(new Set(names)).sort()
 }
 
+const CATEGORY_STATS_KEY = 'stats:categories:v1'
+const CATEGORY_STATS_TTL_MS = 6 * 60 * 60 * 1000
+const CATEGORY_STATS_KV_TTL_SECONDS = 24 * 60 * 60
+const CATEGORY_STATS_MEM_TTL = 60_000
+let categoryStatsCache: { at: number; data: CategoryInfo[] } | null = null
+
+/** 预计算分类统计并写入 KV（cron / 手动刷新用；失败返回 null 保留旧值） */
+export async function refreshCategoryStats(force = false, timeoutMs = 8_000): Promise<CategoryInfo[] | null> {
+  if (!isDbConfigured()) return null
+  const kv = getEnv().SG_CACHE
+  if (!force) {
+    const raw = await safeKvGet(kv, CATEGORY_STATS_KEY)
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as { at?: number; data?: CategoryInfo[] }
+        if (Array.isArray(parsed.data) && Date.now() - (parsed.at || 0) < CATEGORY_STATS_TTL_MS) {
+          categoryStatsCache = { at: Date.now(), data: parsed.data }
+          return parsed.data
+        }
+      } catch { /* 损坏则重建 */ }
+    }
+  }
+  try {
+    const data = await withDbTimeout(readWithSchemaFallback(listCategoryInfoFromDb), timeoutMs, '刷新分类统计')
+    categoryStatsCache = { at: Date.now(), data }
+    await safeKvPut(
+      kv,
+      CATEGORY_STATS_KEY,
+      JSON.stringify({ at: Date.now(), data }),
+      CATEGORY_STATS_KV_TTL_SECONDS,
+    )
+    return data
+  } catch {
+    return null
+  }
+}
+
 export async function listCategoryInfo(): Promise<CategoryInfo[]> {
   // 纯静态分类（零 DB），作为未配置 DB 或冷启动超时时的降级
   const buildStatic = (): CategoryInfo[] => {
@@ -1605,11 +2108,49 @@ export async function listCategoryInfo(): Promise<CategoryInfo[]> {
   // 本地无 DB：仅静态分类
   if (!isDbConfigured()) return buildStatic()
 
-  // DB 查询（含 ensureSchema 建表）整体 7s 超时：冷启动时降级为纯静态分类，
-  // 避免 root loader 的 Promise.all 被本查询拖到 522。
-  // 读优先：表不存在(42P01)时 readWithSchemaFallback 自动建表重试；
-  // 整体再套 7s 超时，冷启动过慢时降级纯静态分类，避免 root loader 被拖到 522。
-  return withDbTimeout(readWithSchemaFallback(listCategoryInfoFromDb), 7_000, '读取分类').catch(() => buildStatic())
+  if (categoryStatsCache && Date.now() - categoryStatsCache.at < CATEGORY_STATS_MEM_TTL) {
+    return categoryStatsCache.data
+  }
+
+  // KV 预计算结果：root loader 不再为分类计数扫 posts 表
+  const kv = getEnv().SG_CACHE
+  const raw = await safeKvGet(kv, CATEGORY_STATS_KEY)
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as { at?: number; data?: CategoryInfo[] }
+      if (Array.isArray(parsed.data) && parsed.data.length > 0) {
+        categoryStatsCache = { at: Date.now(), data: parsed.data }
+        if (Date.now() - (parsed.at || 0) >= CATEGORY_STATS_TTL_MS) {
+          runInBackground(refreshCategoryStats(true).then(() => undefined))
+        }
+        return parsed.data
+      }
+    } catch { /* 损坏则重建 */ }
+  }
+
+  // 冷缓存：有界等待一次（4s），超时走静态 + 降级库
+  const fresh = await refreshCategoryStats(true, 4_000)
+  if (fresh) return fresh
+
+  const base = buildStatic()
+  const stored = await degradedGet<CategoryInfo[]>('categories', [])
+  if (!stored.length) return base
+  const storedByName = new Map(stored.map((c) => [c.name, c]))
+  const names = Array.from(new Set([...base.map((c) => c.name), ...stored.map((c) => c.name)])).sort()
+  const baseByName = new Map(base.map((c) => [c.name, c]))
+  return names.map((name) => {
+    const row = storedByName.get(name)
+    const staticRow = baseByName.get(name)
+    return {
+      id: row?.id || 0,
+      name,
+      nameEn: row?.nameEn ?? null,
+      nameRu: row?.nameRu ?? null,
+      dbCount: row?.dbCount ?? 0,
+      staticCount: staticRow?.staticCount ?? 0,
+      builtin: !!staticRow,
+    }
+  })
 }
 
 async function listCategoryInfoFromDb(): Promise<CategoryInfo[]> {
@@ -1660,11 +2201,10 @@ function normTranslation(v: string | null | undefined): string | null {
   return s.slice(0, 40)
 }
 
-export async function createCategory(
+async function createCategoryNeon(
   name: string,
   translations?: { nameEn?: string | null; nameRu?: string | null },
 ): Promise<{ id: number; name: string }> {
-  await requireAdmin()
   const trimmed = name.trim()
   if (!trimmed) throw new Error('分类名不能为空。')
   if (trimmed.length > 40) throw new Error('分类名长度需 ≤ 40 字符。')
@@ -1685,14 +2225,12 @@ export async function createCategory(
  * - id 存在且 name 改变：同步 array_replace 所有 DB 文章的分类数组；
  *   静态 Markdown 衍生的分类（builtin）禁止改权威名，只能改译名。
  */
-export async function saveCategory(input: {
+async function saveCategoryNeon(input: {
   id?: number | null
   name: string
   nameEn?: string | null
   nameRu?: string | null
-}, actor?: string): Promise<{ id: number; name: string }> {
-  if (actor) await requireAdminEmail(actor)
-  else await requireAdmin()
+}): Promise<{ id: number; name: string }> {
   await ensureSchema()
   const name = input.name.trim()
   if (!name) throw new Error('分类名不能为空。')
@@ -1754,9 +2292,7 @@ export async function saveCategory(input: {
   return ins
 }
 
-export async function deleteCategory(id: number, actor?: string): Promise<void> {
-  if (actor) await requireAdminEmail(actor)
-  else await requireAdmin()
+async function deleteCategoryNeon(id: number): Promise<void> {
   await ensureSchema()
   const rows = await useDb().select({ name: schema.categories.name }).from(schema.categories).where(eq(schema.categories.id, id)).limit(1)
   if (!rows.length) return
@@ -1768,6 +2304,140 @@ export async function deleteCategory(id: number, actor?: string): Promise<void> 
   await useDb().execute(sql`UPDATE posts SET categories = array_remove(categories, ${rows[0]!.name}) WHERE ${rows[0]!.name} = ANY(categories)`)
   await useDb().delete(schema.categories).where(eq(schema.categories.id, id))
   invalidateCategoryHtml([rows[0]!.name])
+}
+
+// ──────────────── 降级库分类读写（Level 2） ────────────────
+const DEGRADED_CATEGORIES_NS = 'categories'
+
+async function degradedCategories(): Promise<CategoryInfo[]> {
+  return degradedGet<CategoryInfo[]>(DEGRADED_CATEGORIES_NS, [])
+}
+
+function nextCategoryId(list: CategoryInfo[]): number {
+  return list.reduce((max, c) => Math.max(max, Number(c.id) || 0), 0) + 1
+}
+
+async function createCategoryDegraded(
+  name: string,
+  translations?: { nameEn?: string | null; nameRu?: string | null },
+): Promise<{ id: number; name: string }> {
+  const trimmed = name.trim()
+  if (!trimmed) throw new Error('分类名不能为空。')
+  if (trimmed.length > 40) throw new Error('分类名长度需 ≤ 40 字符。')
+  const list = await degradedCategories()
+  const existing = list.find((c) => c.name === trimmed)
+  if (existing) return { id: existing.id, name: trimmed }
+  const row: CategoryInfo = {
+    id: nextCategoryId(list),
+    name: trimmed,
+    nameEn: normTranslation(translations?.nameEn),
+    nameRu: normTranslation(translations?.nameRu),
+    dbCount: 0,
+    staticCount: 0,
+    builtin: false,
+  }
+  list.push(row)
+  await degradedPut(DEGRADED_CATEGORIES_NS, list)
+  return { id: row.id, name: row.name }
+}
+
+async function saveCategoryDegraded(input: {
+  id?: number | null
+  name: string
+  nameEn?: string | null
+  nameRu?: string | null
+}): Promise<{ id: number; name: string }> {
+  const name = input.name.trim()
+  if (!name) throw new Error('分类名不能为空。')
+  if (name.length > 40) throw new Error('分类名长度需 ≤ 40 字符。')
+  const nameEn = normTranslation(input.nameEn)
+  const nameRu = normTranslation(input.nameRu)
+  const list = await degradedCategories()
+
+  if (input.id) {
+    const cur = list.find((c) => c.id === input.id)
+    if (!cur) throw new Error('分类不存在或已被删除。')
+    if (cur.name !== name) {
+      if (listAllStaticCategoryNames().includes(cur.name)) {
+        throw new Error('静态文章内置分类的中文名不可修改，只能补充英文/俄文译名。')
+      }
+      if (list.some((c) => c.name === name && c.id !== cur.id)) {
+        throw new Error(`分类「${name}」已存在。`)
+      }
+      const posts = await degradedGet<PostData[]>('posts', [])
+      const nextPosts = posts.map((p) => ({
+        ...p,
+        categories: p.categories.map((c) => (c === cur.name ? name : c)),
+      }))
+      await degradedPut('posts', nextPosts)
+      await publishDegradedSnapshots(nextPosts)
+      cur.name = name
+    }
+    cur.nameEn = nameEn
+    cur.nameRu = nameRu
+    await degradedPut(DEGRADED_CATEGORIES_NS, list)
+    return { id: cur.id, name }
+  }
+
+  const existing = list.find((c) => c.name === name)
+  if (existing) {
+    existing.nameEn = nameEn
+    existing.nameRu = nameRu
+    await degradedPut(DEGRADED_CATEGORIES_NS, list)
+    return { id: existing.id, name }
+  }
+  const row: CategoryInfo = { id: nextCategoryId(list), name, nameEn, nameRu, dbCount: 0, staticCount: 0, builtin: false }
+  list.push(row)
+  await degradedPut(DEGRADED_CATEGORIES_NS, list)
+  return { id: row.id, name }
+}
+
+async function deleteCategoryDegraded(id: number): Promise<void> {
+  const list = await degradedCategories()
+  const hit = list.find((c) => c.id === id)
+  if (!hit) return
+  if (listAllStaticCategoryNames().includes(hit.name)) {
+    throw new Error('静态文章内置分类不可删除；删除对应静态文件即可。')
+  }
+  await degradedPut(DEGRADED_CATEGORIES_NS, list.filter((c) => c.id !== id))
+  const posts = await degradedGet<PostData[]>('posts', [])
+  const nextPosts = posts.map((p) => ({ ...p, categories: p.categories.filter((c) => c !== hit.name) }))
+  await degradedPut('posts', nextPosts)
+  await publishDegradedSnapshots(nextPosts)
+}
+
+export async function createCategory(
+  name: string,
+  translations?: { nameEn?: string | null; nameRu?: string | null },
+): Promise<{ id: number; name: string }> {
+  await requireAdmin()
+  return withDegradedWrite(
+    () => createCategoryNeon(name, translations),
+    () => createCategoryDegraded(name, translations),
+  )
+}
+
+export async function saveCategory(input: {
+  id?: number | null
+  name: string
+  nameEn?: string | null
+  nameRu?: string | null
+}, actor?: string): Promise<{ id: number; name: string }> {
+  if (actor) await requireAdminEmail(actor)
+  else await requireAdmin()
+  return withDegradedWrite(
+    () => saveCategoryNeon(input),
+    () => saveCategoryDegraded(input),
+  )
+}
+
+export async function deleteCategory(id: number, actor?: string): Promise<void> {
+  if (actor) await requireAdminEmail(actor)
+  else await requireAdmin()
+  await withDegradedWrite(
+    () => deleteCategoryNeon(id),
+    () => deleteCategoryDegraded(id),
+  )
 }
 
 // ============================================================
@@ -3374,35 +4044,49 @@ export async function adminListComments(input: {
 }): Promise<UserComment[]> {
   const admin = await requireAdmin()
   const kw = (input.keyword || '').trim()
-  const rows = await readWithSchemaFallback(() =>
-    withDbRetry(
-      () => {
-        const conds = [eq(schema.comments.status, 'published')]
-        if (input.scope === 'mine') conds.push(eq(schema.comments.userId, admin.id))
-        else if (input.scope === 'user' && input.userId) conds.push(eq(schema.comments.userId, input.userId))
-        if (kw) conds.push(ilike(schema.comments.body, `%${kw}%`))
-        return useDb()
-          .select()
-          .from(schema.comments)
-          .where(and(...conds))
-          .orderBy(desc(schema.comments.createdAt))
-          .limit(300)
-      },
-      { timeoutMs: 8000 },
-    ),
-  )
-  const titleMap = await getPostTitleMap(rows.map((r) => r.postSlug))
-  return rows.map((r) => ({
-    id: r.id,
-    postSlug: r.postSlug,
-    postTitle: titleMap[r.postSlug] || r.postSlug,
-    body: r.body,
-    createdAt: new Date(r.createdAt).toISOString(),
-    editedAt: r.editedAt ? new Date(r.editedAt).toISOString() : null,
-    status: r.status,
-    userName: r.userName,
-    userId: r.userId,
-  }))
+  const neon = async () => {
+    const rows = await readWithSchemaFallback(() =>
+      withDbRetry(
+        () => {
+          const conds = [eq(schema.comments.status, 'published')]
+          if (input.scope === 'mine') conds.push(eq(schema.comments.userId, admin.id))
+          else if (input.scope === 'user' && input.userId) conds.push(eq(schema.comments.userId, input.userId))
+          if (kw) conds.push(ilike(schema.comments.body, `%${kw}%`))
+          return useDb()
+            .select()
+            .from(schema.comments)
+            .where(and(...conds))
+            .orderBy(desc(schema.comments.createdAt))
+            .limit(300)
+        },
+        { timeoutMs: 8000 },
+      ),
+    )
+    const titleMap = await getPostTitleMap(rows.map((r) => r.postSlug))
+    return rows.map((r) => ({
+      id: r.id,
+      postSlug: r.postSlug,
+      postTitle: titleMap[r.postSlug] || r.postSlug,
+      body: r.body,
+      createdAt: new Date(r.createdAt).toISOString(),
+      editedAt: r.editedAt ? new Date(r.editedAt).toISOString() : null,
+      status: r.status,
+      userName: r.userName,
+      userId: r.userId,
+    }))
+  }
+  return withDegradedRead(neon, async () => {
+    const all = await degradedGet<UserComment[]>('comments', [])
+    const posts = await degradedGet<PostData[]>('posts', [])
+    const titleMap = new Map(posts.map((p) => [p.slug, p.title]))
+    const needle = kw.toLowerCase()
+    return all
+      .filter((c) => c.status === 'published')
+      .filter((c) => (input.scope === 'mine' ? c.userId === admin.id : input.scope === 'user' && input.userId ? c.userId === input.userId : true))
+      .filter((c) => (needle ? c.body.toLowerCase().includes(needle) : true))
+      .slice(0, 300)
+      .map((c) => ({ ...c, postTitle: titleMap.get(c.postSlug) || STATIC_TITLE_MAP[c.postSlug] || c.postSlug }))
+  })
 }
 
 /**
@@ -3512,133 +4196,524 @@ export type XdnmbTrackInfo = {
 }
 
 export async function getXdnmbSettings(): Promise<{ userhash: string; cookieName: string; feedUuid: string; tgChat: string }> {
-  if (!isDbConfigured()) return { userhash: '', cookieName: '', feedUuid: '', tgChat: '' }
-  const rows = await readWithSchemaFallback(() =>
-    useDb()
-      .select({
-        u: schema.settings.xdnmbUserhash,
-        n: schema.settings.xdnmbCookieName,
-        f: schema.settings.xdnmbFeedUuid,
-        c: schema.settings.xdnmbTgChat,
-      })
-      .from(schema.settings)
-      .where(eq(schema.settings.id, 1))
-      .limit(1),
-  )
-  return { userhash: rows[0]?.u || '', cookieName: rows[0]?.n || '', feedUuid: rows[0]?.f || '', tgChat: rows[0]?.c || '' }
+  const empty = { userhash: '', cookieName: '', feedUuid: '', tgChat: '' }
+  if (!isDbConfigured()) return applySettingsOps(empty, await readXdnmbPending())
+  try {
+    const rows = await readWithSchemaFallback(() =>
+      useDb()
+        .select({
+          u: schema.settings.xdnmbUserhash,
+          n: schema.settings.xdnmbCookieName,
+          f: schema.settings.xdnmbFeedUuid,
+          c: schema.settings.xdnmbTgChat,
+        })
+        .from(schema.settings)
+        .where(eq(schema.settings.id, 1))
+        .limit(1),
+    )
+    const value = applySettingsOps(
+      {
+        userhash: rows[0]?.u || '',
+        cookieName: rows[0]?.n || '',
+        feedUuid: rows[0]?.f || '',
+        tgChat: rows[0]?.c || '',
+      },
+      await readXdnmbPending(),
+    )
+    void mirrorXdnmbSettings(value)
+    // 恢复后把降级期的离线修改补写回 Neon
+    runInBackground(flushXdnmbPending())
+    return value
+  } catch {
+    // Neon 不可达：用 KV 镜像 + 待回灌操作继续提供设置，避免 X 岛工具整体不可用
+    const mirrored = (await readXdnmbSettingsMirror()) ?? empty
+    return applySettingsOps(mirrored, await readXdnmbPending())
+  }
+}
+
+// ── X 岛设置 KV 镜像（Neon 额度耗尽时仍可读取）──
+const XDNMB_SETTINGS_MIRROR_KEY = 'xdnmb:settings:v1'
+const XDNMB_MIRROR_TTL = 90 * 24 * 60 * 60
+let xdnmbMirrorAt = 0
+
+function readXdnmbSettingsMirror(): Promise<{ userhash: string; cookieName: string; feedUuid: string; tgChat: string } | null> {
+  return (async () => {
+    try {
+      const raw = await safeKvGet(getEnv().SG_CACHE, XDNMB_SETTINGS_MIRROR_KEY, true)
+      if (!raw) return null
+      const j = JSON.parse(raw) as Record<string, unknown>
+      return {
+        userhash: typeof j.userhash === 'string' ? j.userhash : '',
+        cookieName: typeof j.cookieName === 'string' ? j.cookieName : '',
+        feedUuid: typeof j.feedUuid === 'string' ? j.feedUuid : '',
+        tgChat: typeof j.tgChat === 'string' ? j.tgChat : '',
+      }
+    } catch {
+      return null
+    }
+  })()
+}
+
+/** 每小时最多镜像一次，避免每次读取都产生 KV 写 */
+async function mirrorXdnmbSettings(value: { userhash: string; cookieName: string; feedUuid: string; tgChat: string }): Promise<void> {
+  if (Date.now() - xdnmbMirrorAt < 3_600_000) return
+  xdnmbMirrorAt = Date.now()
+  try {
+    await safeKvPut(getEnv().SG_CACHE, XDNMB_SETTINGS_MIRROR_KEY, JSON.stringify({ ...value, at: Date.now() }), XDNMB_MIRROR_TTL)
+  } catch { /* 镜像失败不影响主流程 */ }
+}
+
+/** 设置变更后立即刷新镜像（四个 setter 共用） */
+async function refreshXdnmbSettingsMirror(): Promise<void> {
+  try {
+    const row = await getSettingsRowInternal(false)
+    xdnmbMirrorAt = Date.now()
+    await safeKvPut(
+      getEnv().SG_CACHE,
+      XDNMB_SETTINGS_MIRROR_KEY,
+      JSON.stringify({
+        userhash: row.xdnmbUserhash || '',
+        cookieName: row.xdnmbCookieName || '',
+        feedUuid: row.xdnmbFeedUuid || '',
+        tgChat: row.xdnmbTgChat || '',
+        at: Date.now(),
+      }),
+      XDNMB_MIRROR_TTL,
+    )
+  } catch { /* 下次读取时再补 */ }
+}
+
+// ── X 岛降级镜像 ─────────────────────────────────────────────
+// Neon 计算额度耗尽时，X 岛浏览本身不依赖数据库；但收藏/订阅/饼干/设置原先只存 Neon。
+// 这里为这四类小数据维护 KV 镜像 + 离线操作日志（pending）：
+//   - 读：Neon 成功时回写镜像；失败时读镜像并叠加 pending；
+//   - 写：Neon 成功时直接写并刷新镜像；失败时改镜像并记录 pending；
+//   - 恢复后任意一次成功读取会触发 flush，把 pending 补写回 Neon。
+type XdnmbSettingsValue = { userhash: string; cookieName: string; feedUuid: string; tgChat: string }
+type XdnmbCookieInfo = { userhash: string; alias: string; cookieName: string }
+type XdnmbPendingOp =
+  | { t: 'settings'; field: keyof XdnmbSettingsValue; value: string }
+  | { t: 'cookie_add'; userhash: string; alias: string; cookieName: string }
+  | { t: 'cookie_alias'; userhash: string; alias: string }
+  | { t: 'cookie_del'; userhash: string }
+  | { t: 'fav_add'; id: number; fid: number | null; title: string; createdAt: string }
+  | { t: 'fav_del'; id: number }
+  | { t: 'sub_add'; id: number; fid: number | null; title: string; createdAt: string }
+  | { t: 'sub_del'; id: number }
+
+const XDNMB_COOKIES_MIRROR_KEY = 'xdnmb:cookies:v1'
+const XDNMB_FAVS_MIRROR_KEY = 'xdnmb:favs:v1'
+const XDNMB_SUBS_MIRROR_KEY = 'xdnmb:subs:v1'
+const XDNMB_PENDING_KEY = 'xdnmb:pending:v1'
+const XDNMB_PENDING_MEM_TTL = 10_000
+
+let xdnmbPendingCache: { at: number; ops: XdnmbPendingOp[] } | null = null
+let xdnmbFlushInflight: Promise<void> | null = null
+
+async function readKvMirror<T>(key: string, fallback: T): Promise<T> {
+  const raw = await safeKvGet(getEnv().SG_CACHE, key, true)
+  if (!raw) return fallback
+  try {
+    return JSON.parse(raw) as T
+  } catch {
+    return fallback
+  }
+}
+
+async function writeKvMirror(key: string, value: unknown): Promise<void> {
+  await safeKvPut(getEnv().SG_CACHE, key, JSON.stringify(value), XDNMB_MIRROR_TTL)
+}
+
+async function readXdnmbPending(): Promise<XdnmbPendingOp[]> {
+  if (xdnmbPendingCache && Date.now() - xdnmbPendingCache.at < XDNMB_PENDING_MEM_TTL) return xdnmbPendingCache.ops
+  const ops = await readKvMirror<XdnmbPendingOp[]>(XDNMB_PENDING_KEY, [])
+  const safe = Array.isArray(ops) ? ops : []
+  xdnmbPendingCache = { at: Date.now(), ops: safe }
+  return safe
+}
+
+async function writeXdnmbPending(ops: XdnmbPendingOp[]): Promise<void> {
+  const next = ops.slice(-300)
+  xdnmbPendingCache = { at: Date.now(), ops: next }
+  await writeKvMirror(XDNMB_PENDING_KEY, next)
+}
+
+function pendingOpKey(op: XdnmbPendingOp): string {
+  switch (op.t) {
+    case 'settings': return `settings:${op.field}`
+    case 'cookie_add':
+    case 'cookie_alias':
+    case 'cookie_del': return `cookie:${op.userhash}`
+    case 'fav_add':
+    case 'fav_del': return `fav:${op.id}`
+    case 'sub_add':
+    case 'sub_del': return `sub:${op.id}`
+  }
+}
+
+async function queueXdnmbPending(op: XdnmbPendingOp): Promise<void> {
+  const ops = await readXdnmbPending()
+  const key = pendingOpKey(op)
+  // 同一目标只保留最后一次操作，避免连续操作（或 feed 自动镜像）把日志撑大
+  await writeXdnmbPending([...ops.filter((o) => pendingOpKey(o) !== key), op])
+}
+
+function applySettingsOps(base: XdnmbSettingsValue, ops: XdnmbPendingOp[]): XdnmbSettingsValue {
+  const out = { ...base }
+  for (const op of ops) {
+    if (op.t === 'settings') out[op.field] = op.value
+  }
+  return out
+}
+
+function applyCookieOps(base: XdnmbCookieInfo[], ops: XdnmbPendingOp[]): XdnmbCookieInfo[] {
+  let list = base.map((c) => ({ ...c }))
+  for (const op of ops) {
+    if (op.t === 'cookie_add') {
+      if (!list.some((c) => c.userhash === op.userhash)) {
+        list.push({ userhash: op.userhash, alias: op.alias, cookieName: op.cookieName })
+      }
+    } else if (op.t === 'cookie_alias') {
+      list = list.map((c) => (c.userhash === op.userhash ? { ...c, alias: op.alias } : c))
+    } else if (op.t === 'cookie_del') {
+      list = list.filter((c) => c.userhash !== op.userhash)
+    }
+  }
+  return list
+}
+
+function applyTrackOps(base: XdnmbTrackInfo[], ops: XdnmbPendingOp[], kind: 'fav' | 'sub'): XdnmbTrackInfo[] {
+  let list = base.map((x) => ({ ...x }))
+  for (const op of ops) {
+    if (kind === 'fav' && op.t === 'fav_add') {
+      if (!list.some((x) => x.id === op.id)) {
+        list.unshift({ id: op.id, fid: op.fid, title: op.title, createdAt: op.createdAt })
+      }
+    } else if (kind === 'fav' && op.t === 'fav_del') {
+      list = list.filter((x) => x.id !== op.id)
+    } else if (kind === 'sub' && op.t === 'sub_add') {
+      if (!list.some((x) => x.id === op.id)) {
+        list.unshift({ id: op.id, fid: op.fid, title: op.title, createdAt: op.createdAt })
+      }
+    } else if (kind === 'sub' && op.t === 'sub_del') {
+      list = list.filter((x) => x.id !== op.id)
+    }
+  }
+  return list
+}
+
+async function patchXdnmbSettingsMirror(patch: Partial<XdnmbSettingsValue>): Promise<void> {
+  const cur = (await readXdnmbSettingsMirror()) ?? { userhash: '', cookieName: '', feedUuid: '', tgChat: '' }
+  const next = { ...cur, ...patch }
+  xdnmbMirrorAt = Date.now()
+  await writeKvMirror(XDNMB_SETTINGS_MIRROR_KEY, { ...next, at: Date.now() })
+}
+
+/** 把降级期积压的 X 岛操作补写回 Neon（仅在 Neon 可用时执行；失败保留待下次） */
+async function flushXdnmbPending(): Promise<void> {
+  if (!isDbConfigured()) return
+  if (xdnmbFlushInflight) return xdnmbFlushInflight
+  xdnmbFlushInflight = (async () => {
+    const ops = await readXdnmbPending()
+    if (!ops.length) return
+    try {
+      for (const op of ops) {
+        if (op.t === 'settings') {
+          const value = op.value || null
+          const where = eq(schema.settings.id, 1)
+          if (op.field === 'userhash') {
+            await useDb().update(schema.settings).set({ xdnmbUserhash: value, updatedAt: sql`NOW()` }).where(where)
+          } else if (op.field === 'cookieName') {
+            await useDb().update(schema.settings).set({ xdnmbCookieName: value, updatedAt: sql`NOW()` }).where(where)
+          } else if (op.field === 'feedUuid') {
+            await useDb().update(schema.settings).set({ xdnmbFeedUuid: value, updatedAt: sql`NOW()` }).where(where)
+          } else {
+            await useDb().update(schema.settings).set({ xdnmbTgChat: value, updatedAt: sql`NOW()` }).where(where)
+          }
+        } else if (op.t === 'cookie_add') {
+          await useDb()
+            .insert(schema.xdnmbCookies)
+            .values({ userhash: op.userhash, alias: op.alias.slice(0, 32), cookieName: op.cookieName.slice(0, 16) })
+            .onConflictDoNothing()
+        } else if (op.t === 'cookie_alias') {
+          await useDb()
+            .update(schema.xdnmbCookies)
+            .set({ alias: op.alias.slice(0, 32) })
+            .where(eq(schema.xdnmbCookies.userhash, op.userhash))
+        } else if (op.t === 'cookie_del') {
+          await useDb().delete(schema.xdnmbCookies).where(eq(schema.xdnmbCookies.userhash, op.userhash))
+        } else if (op.t === 'fav_add') {
+          await useDb()
+            .insert(schema.xdnmbFavs)
+            .values({ id: op.id, fid: op.fid, title: op.title.slice(0, 200), createdAt: sql`NOW()` })
+            .onConflictDoNothing()
+        } else if (op.t === 'fav_del') {
+          await useDb().delete(schema.xdnmbFavs).where(eq(schema.xdnmbFavs.id, op.id))
+        } else if (op.t === 'sub_add') {
+          await useDb()
+            .insert(schema.xdnmbSubs)
+            .values({ id: op.id, fid: op.fid, title: op.title.slice(0, 200), createdAt: sql`NOW()` })
+            .onConflictDoNothing()
+        } else if (op.t === 'sub_del') {
+          await useDb().delete(schema.xdnmbSubs).where(eq(schema.xdnmbSubs.id, op.id))
+        }
+      }
+      await writeXdnmbPending([])
+      _settingsCache = null
+      await refreshXdnmbSettingsMirror()
+    } catch {
+      // Neon 仍不可用：保留 pending，等下一次成功读取/写入再试
+    }
+  })().finally(() => {
+    xdnmbFlushInflight = null
+  })
+  return xdnmbFlushInflight
+}
+
+/** 统一的「先试 Neon，失败落镜像」写入包装 */
+async function xdnmbWrite(neon: () => Promise<void>, fallback: () => Promise<void>): Promise<void> {
+  try {
+    await neon()
+  } catch (e) {
+    if (!isDbUnavailableError(e)) throw e
+    await fallback()
+  }
 }
 
 export async function setXdnmbUserhash(v: string): Promise<void> {
   await requireAdmin()
   // 饼干只接受可见 ASCII 片段，去掉前后空白与可能误粘的 "userhash=" 前缀
   const userhash = v.trim().replace(/^userhash=/, '').trim()
-  await readWithSchemaFallback(() =>
-    useDb()
-      .update(schema.settings)
-      .set({ xdnmbUserhash: userhash || null, updatedAt: sql`NOW()` })
-      .where(eq(schema.settings.id, 1)),
+  await xdnmbWrite(
+    async () => {
+      await readWithSchemaFallback(() =>
+        useDb()
+          .update(schema.settings)
+          .set({ xdnmbUserhash: userhash || null, updatedAt: sql`NOW()` })
+          .where(eq(schema.settings.id, 1)),
+      )
+      _settingsCache = null
+      await refreshXdnmbSettingsMirror()
+    },
+    async () => {
+      await patchXdnmbSettingsMirror({ userhash })
+      await queueXdnmbPending({ t: 'settings', field: 'userhash', value: userhash })
+    },
   )
-  _settingsCache = null
-  // 双写 D1 settings 表（爬虫 Worker 从 D1 读 userhash，不依赖 Neon）
-  const d1 = getXdnmbD1()
-  if (d1) {
-    try { await settingsSetUserhashD1(d1, userhash) } catch { /* D1 写失败不阻断主站 */ }
-  }
 }
 
 /** 饼干显示名（7 位红叉 ID）：仅字母数字，用于识别本人发言；与饼干值成对保存 */
 export async function setXdnmbCookieName(v: string): Promise<void> {
   await requireAdmin()
   const cookieName = v.trim().replace(/[^A-Za-z0-9]/g, '').slice(0, 16)
-  await readWithSchemaFallback(() =>
-    useDb()
-      .update(schema.settings)
-      .set({ xdnmbCookieName: cookieName || null, updatedAt: sql`NOW()` })
-      .where(eq(schema.settings.id, 1)),
+  await xdnmbWrite(
+    async () => {
+      await readWithSchemaFallback(() =>
+        useDb()
+          .update(schema.settings)
+          .set({ xdnmbCookieName: cookieName || null, updatedAt: sql`NOW()` })
+          .where(eq(schema.settings.id, 1)),
+      )
+      _settingsCache = null
+      await refreshXdnmbSettingsMirror()
+    },
+    async () => {
+      await patchXdnmbSettingsMirror({ cookieName })
+      await queueXdnmbPending({ t: 'settings', field: 'cookieName', value: cookieName })
+    },
   )
-  _settingsCache = null
 }
 
 export async function setXdnmbTgChat(v: string): Promise<void> {
   await requireAdmin()
   const tgChat = v.trim().replace(/^@/, '').slice(0, 64)
-  await readWithSchemaFallback(() =>
-    useDb()
-      .update(schema.settings)
-      .set({ xdnmbTgChat: tgChat || null, updatedAt: sql`NOW()` })
-      .where(eq(schema.settings.id, 1)),
+  await xdnmbWrite(
+    async () => {
+      await readWithSchemaFallback(() =>
+        useDb()
+          .update(schema.settings)
+          .set({ xdnmbTgChat: tgChat || null, updatedAt: sql`NOW()` })
+          .where(eq(schema.settings.id, 1)),
+      )
+      _settingsCache = null
+      await refreshXdnmbSettingsMirror()
+    },
+    async () => {
+      await patchXdnmbSettingsMirror({ tgChat })
+      await queueXdnmbPending({ t: 'settings', field: 'tgChat', value: tgChat })
+    },
   )
-  _settingsCache = null
 }
 
 /** 订阅 ID（官方 feed uuid）：与饼干独立，允许字母数字与连字符（UUID 形态），上限 64 */
 export async function setXdnmbFeedUuid(v: string): Promise<void> {
   await requireAdmin()
   const feedUuid = v.trim().slice(0, 64)
-  await readWithSchemaFallback(() =>
-    useDb()
-      .update(schema.settings)
-      .set({ xdnmbFeedUuid: feedUuid || null, updatedAt: sql`NOW()` })
-      .where(eq(schema.settings.id, 1)),
+  await xdnmbWrite(
+    async () => {
+      await readWithSchemaFallback(() =>
+        useDb()
+          .update(schema.settings)
+          .set({ xdnmbFeedUuid: feedUuid || null, updatedAt: sql`NOW()` })
+          .where(eq(schema.settings.id, 1)),
+      )
+      _settingsCache = null
+      await refreshXdnmbSettingsMirror()
+    },
+    async () => {
+      await patchXdnmbSettingsMirror({ feedUuid })
+      await queueXdnmbPending({ t: 'settings', field: 'feedUuid', value: feedUuid })
+    },
   )
-  _settingsCache = null
 }
 
 // ── X 岛饼干管理（订阅 ID 在官网用户中心获取，最多 5 个；active 存 settings.xdnmb_userhash）──
 
+async function snapshotCookiesMirror(): Promise<void> {
+  try {
+    const rows = await useDb().select().from(schema.xdnmbCookies).orderBy(sql`created_at ASC`)
+    await writeKvMirror(
+      XDNMB_COOKIES_MIRROR_KEY,
+      rows.map((r) => ({ userhash: r.userhash, alias: r.alias || '', cookieName: r.cookieName || '' })),
+    )
+  } catch { /* 镜像失败不影响主流程 */ }
+}
+
 export async function listXdnmbCookies(): Promise<Array<{ userhash: string; alias: string; cookieName: string }>> {
-  if (!isDbConfigured()) return []
-  const rows = await readWithSchemaFallback(() =>
-    useDb().select().from(schema.xdnmbCookies).orderBy(sql`created_at ASC`),
-  )
-  return rows.map((r) => ({ userhash: r.userhash, alias: r.alias || '', cookieName: r.cookieName || '' }))
+  const ops = await readXdnmbPending()
+  if (!isDbConfigured()) return applyCookieOps(await readKvMirror<XdnmbCookieInfo[]>(XDNMB_COOKIES_MIRROR_KEY, []), ops)
+  try {
+    const rows = await readWithSchemaFallback(() =>
+      useDb().select().from(schema.xdnmbCookies).orderBy(sql`created_at ASC`),
+    )
+    const list = applyCookieOps(
+      rows.map((r) => ({ userhash: r.userhash, alias: r.alias || '', cookieName: r.cookieName || '' })),
+      ops,
+    )
+    void writeKvMirror(XDNMB_COOKIES_MIRROR_KEY, list)
+    runInBackground(flushXdnmbPending())
+    return list
+  } catch {
+    return applyCookieOps(await readKvMirror<XdnmbCookieInfo[]>(XDNMB_COOKIES_MIRROR_KEY, []), ops)
+  }
 }
 
 export async function addXdnmbCookie(input: { userhash: string; alias?: string; cookieName?: string }): Promise<void> {
   await requireAdmin()
-  await readWithSchemaFallback(() =>
-    useDb()
-      .insert(schema.xdnmbCookies)
-      .values({ userhash: input.userhash, alias: (input.alias || '').slice(0, 32), cookieName: (input.cookieName || '').slice(0, 16) })
-      .onConflictDoNothing(),
+  const alias = (input.alias || '').slice(0, 32)
+  const cookieName = (input.cookieName || '').slice(0, 16)
+  await xdnmbWrite(
+    async () => {
+      await readWithSchemaFallback(() =>
+        useDb()
+          .insert(schema.xdnmbCookies)
+          .values({ userhash: input.userhash, alias, cookieName })
+          .onConflictDoNothing(),
+      )
+      await snapshotCookiesMirror()
+    },
+    async () => {
+      const list = applyCookieOps(await readKvMirror<XdnmbCookieInfo[]>(XDNMB_COOKIES_MIRROR_KEY, []), await readXdnmbPending())
+      if (!list.some((c) => c.userhash === input.userhash)) {
+        list.push({ userhash: input.userhash, alias, cookieName })
+      }
+      await writeKvMirror(XDNMB_COOKIES_MIRROR_KEY, list)
+      await queueXdnmbPending({ t: 'cookie_add', userhash: input.userhash, alias, cookieName })
+    },
   )
 }
 
 export async function setXdnmbCookieAlias(userhash: string, alias: string): Promise<void> {
   await requireAdmin()
-  await readWithSchemaFallback(() =>
-    useDb()
-      .update(schema.xdnmbCookies)
-      .set({ alias: alias.slice(0, 32) })
-      .where(eq(schema.xdnmbCookies.userhash, userhash)),
+  const nextAlias = alias.slice(0, 32)
+  await xdnmbWrite(
+    async () => {
+      await readWithSchemaFallback(() =>
+        useDb()
+          .update(schema.xdnmbCookies)
+          .set({ alias: nextAlias })
+          .where(eq(schema.xdnmbCookies.userhash, userhash)),
+      )
+      await snapshotCookiesMirror()
+    },
+    async () => {
+      const list = applyCookieOps(await readKvMirror<XdnmbCookieInfo[]>(XDNMB_COOKIES_MIRROR_KEY, []), await readXdnmbPending())
+      await writeKvMirror(
+        XDNMB_COOKIES_MIRROR_KEY,
+        list.map((c) => (c.userhash === userhash ? { ...c, alias: nextAlias } : c)),
+      )
+      await queueXdnmbPending({ t: 'cookie_alias', userhash, alias: nextAlias })
+    },
   )
 }
 
 export async function delXdnmbCookie(userhash: string): Promise<void> {
   await requireAdmin()
-  await readWithSchemaFallback(() =>
-    useDb().delete(schema.xdnmbCookies).where(eq(schema.xdnmbCookies.userhash, userhash)),
+  await xdnmbWrite(
+    async () => {
+      await readWithSchemaFallback(() =>
+        useDb().delete(schema.xdnmbCookies).where(eq(schema.xdnmbCookies.userhash, userhash)),
+      )
+      await snapshotCookiesMirror()
+    },
+    async () => {
+      const list = applyCookieOps(await readKvMirror<XdnmbCookieInfo[]>(XDNMB_COOKIES_MIRROR_KEY, []), await readXdnmbPending())
+      await writeKvMirror(
+        XDNMB_COOKIES_MIRROR_KEY,
+        list.filter((c) => c.userhash !== userhash),
+      )
+      await queueXdnmbPending({ t: 'cookie_del', userhash })
+    },
   )
 }
 
-async function listXdnmbTable(table: typeof schema.xdnmbFavs | typeof schema.xdnmbSubs): Promise<XdnmbTrackInfo[]> {
-  if (!isDbConfigured()) return []
-  const rows = await readWithSchemaFallback(() =>
-    useDb().select().from(table).orderBy(sql`created_at DESC`),
-  )
-  return rows.map((r) => ({
+function mapTrackRow(r: { id: number; fid: number | null; title: string; createdAt: Date | string; lastReplyId?: number; lastReplyCount?: number }): XdnmbTrackInfo {
+  return {
     id: Number(r.id),
     fid: r.fid == null ? null : Number(r.fid),
     title: r.title || '',
-    createdAt: r.createdAt.toISOString(),
-    ...('lastReplyId' in r
-      ? { lastReplyId: Number((r as { lastReplyId: number }).lastReplyId ?? 0), lastReplyCount: Number((r as { lastReplyCount: number }).lastReplyCount ?? 0) }
+    createdAt: new Date(r.createdAt).toISOString(),
+    ...(r.lastReplyId !== undefined
+      ? { lastReplyId: Number(r.lastReplyId ?? 0), lastReplyCount: Number(r.lastReplyCount ?? 0) }
       : {}),
-  }))
+  }
 }
 
-export const listXdnmbFavs = (): Promise<XdnmbTrackInfo[]> => listXdnmbTable(schema.xdnmbFavs)
-export const listXdnmbSubs = (): Promise<XdnmbTrackInfo[]> => listXdnmbTable(schema.xdnmbSubs)
+async function snapshotTrackMirror(kind: 'fav' | 'sub'): Promise<void> {
+  try {
+    const table = kind === 'fav' ? schema.xdnmbFavs : schema.xdnmbSubs
+    const rows = await useDb().select().from(table).orderBy(sql`created_at DESC`)
+    await writeKvMirror(
+      kind === 'fav' ? XDNMB_FAVS_MIRROR_KEY : XDNMB_SUBS_MIRROR_KEY,
+      rows.map((r) => mapTrackRow(r)),
+    )
+  } catch { /* 镜像失败不影响主流程 */ }
+}
+
+async function listXdnmbTable(
+  table: typeof schema.xdnmbFavs | typeof schema.xdnmbSubs,
+  mirrorKey: string,
+  kind: 'fav' | 'sub',
+): Promise<XdnmbTrackInfo[]> {
+  const ops = await readXdnmbPending()
+  if (!isDbConfigured()) return applyTrackOps(await readKvMirror<XdnmbTrackInfo[]>(mirrorKey, []), ops, kind)
+  try {
+    const rows = await readWithSchemaFallback(() =>
+      useDb().select().from(table).orderBy(sql`created_at DESC`),
+    )
+    const list = applyTrackOps(rows.map((r) => mapTrackRow(r)), ops, kind)
+    void writeKvMirror(mirrorKey, list)
+    runInBackground(flushXdnmbPending())
+    return list
+  } catch {
+    return applyTrackOps(await readKvMirror<XdnmbTrackInfo[]>(mirrorKey, []), ops, kind)
+  }
+}
+
+export const listXdnmbFavs = (): Promise<XdnmbTrackInfo[]> =>
+  listXdnmbTable(schema.xdnmbFavs, XDNMB_FAVS_MIRROR_KEY, 'fav')
+export const listXdnmbSubs = (): Promise<XdnmbTrackInfo[]> =>
+  listXdnmbTable(schema.xdnmbSubs, XDNMB_SUBS_MIRROR_KEY, 'sub')
 
 /** 收藏 + 订阅的 ID 集合（前端高亮星标/铃铛用，一次取回） */
 export async function getXdnmbTrackedIds(): Promise<{ favs: XdnmbTrackInfo[]; subs: XdnmbTrackInfo[] }> {
@@ -3648,56 +4723,104 @@ export async function getXdnmbTrackedIds(): Promise<{ favs: XdnmbTrackInfo[]; su
 
 export async function addXdnmbFav(input: { id: number; fid?: number | null; title?: string }): Promise<void> {
   await requireAdmin()
-  await readWithSchemaFallback(() =>
-    useDb()
-      .insert(schema.xdnmbFavs)
-      .values({ id: input.id, fid: input.fid ?? null, title: (input.title || '').slice(0, 200) })
-      .onConflictDoNothing(),
+  const title = (input.title || '').slice(0, 200)
+  await xdnmbWrite(
+    async () => {
+      await readWithSchemaFallback(() =>
+        useDb()
+          .insert(schema.xdnmbFavs)
+          .values({ id: input.id, fid: input.fid ?? null, title })
+          .onConflictDoNothing(),
+      )
+      await snapshotTrackMirror('fav')
+    },
+    async () => {
+      const list = applyTrackOps(await readKvMirror(XDNMB_FAVS_MIRROR_KEY, []), await readXdnmbPending(), 'fav')
+      if (!list.some((x) => x.id === input.id)) {
+        list.unshift({ id: input.id, fid: input.fid ?? null, title, createdAt: new Date().toISOString() })
+      }
+      await writeKvMirror(XDNMB_FAVS_MIRROR_KEY, list)
+      await queueXdnmbPending({ t: 'fav_add', id: input.id, fid: input.fid ?? null, title, createdAt: new Date().toISOString() })
+    },
   )
 }
 
 export async function delXdnmbFav(id: number): Promise<void> {
   await requireAdmin()
-  await useDb().delete(schema.xdnmbFavs).where(eq(schema.xdnmbFavs.id, id))
+  await xdnmbWrite(
+    async () => {
+      await useDb().delete(schema.xdnmbFavs).where(eq(schema.xdnmbFavs.id, id))
+      await snapshotTrackMirror('fav')
+    },
+    async () => {
+      const list = applyTrackOps(await readKvMirror(XDNMB_FAVS_MIRROR_KEY, []), await readXdnmbPending(), 'fav')
+      await writeKvMirror(XDNMB_FAVS_MIRROR_KEY, list.filter((x) => x.id !== id))
+      await queueXdnmbPending({ t: 'fav_del', id })
+    },
+  )
 }
 
 /** 订阅：初始游标为 0，cron 首次检查只记录现状不推送（避免订阅瞬间刷屏） */
 export async function addXdnmbSub(input: { id: number; fid?: number | null; title?: string }): Promise<void> {
   await requireAdmin()
-  await readWithSchemaFallback(() =>
-    useDb()
-      .insert(schema.xdnmbSubs)
-      .values({ id: input.id, fid: input.fid ?? null, title: (input.title || '').slice(0, 200) })
-      .onConflictDoNothing(),
+  const title = (input.title || '').slice(0, 200)
+  await xdnmbWrite(
+    async () => {
+      await readWithSchemaFallback(() =>
+        useDb()
+          .insert(schema.xdnmbSubs)
+          .values({ id: input.id, fid: input.fid ?? null, title })
+          .onConflictDoNothing(),
+      )
+      await snapshotTrackMirror('sub')
+    },
+    async () => {
+      const list = applyTrackOps(await readKvMirror(XDNMB_SUBS_MIRROR_KEY, []), await readXdnmbPending(), 'sub')
+      if (!list.some((x) => x.id === input.id)) {
+        list.unshift({ id: input.id, fid: input.fid ?? null, title, createdAt: new Date().toISOString() })
+      }
+      await writeKvMirror(XDNMB_SUBS_MIRROR_KEY, list)
+      await queueXdnmbPending({ t: 'sub_add', id: input.id, fid: input.fid ?? null, title, createdAt: new Date().toISOString() })
+    },
   )
 }
 
 export async function delXdnmbSub(id: number): Promise<void> {
   await requireAdmin()
-  await useDb().delete(schema.xdnmbSubs).where(eq(schema.xdnmbSubs.id, id))
+  await xdnmbWrite(
+    async () => {
+      await useDb().delete(schema.xdnmbSubs).where(eq(schema.xdnmbSubs.id, id))
+      await snapshotTrackMirror('sub')
+    },
+    async () => {
+      const list = applyTrackOps(await readKvMirror(XDNMB_SUBS_MIRROR_KEY, []), await readXdnmbPending(), 'sub')
+      await writeKvMirror(XDNMB_SUBS_MIRROR_KEY, list.filter((x) => x.id !== id))
+      await queueXdnmbPending({ t: 'sub_del', id })
+    },
+  )
 }
 
 /** cron 用：全量订阅（不经 requireAdmin，scheduled 事件无用户会话） */
 export async function listXdnmbSubsForCron(): Promise<XdnmbTrackInfo[]> {
   if (!isDbConfigured()) return []
-  const rows = await readWithSchemaFallback(() => useDb().select().from(schema.xdnmbSubs))
-  return rows.map((r) => ({
-    id: Number(r.id),
-    fid: r.fid == null ? null : Number(r.fid),
-    title: r.title || '',
-    createdAt: r.createdAt.toISOString(),
-    lastReplyId: Number(r.lastReplyId ?? 0),
-    lastReplyCount: Number(r.lastReplyCount ?? 0),
-  }))
+  try {
+    const rows = await readWithSchemaFallback(() => useDb().select().from(schema.xdnmbSubs))
+    return rows.map((r) => mapTrackRow(r))
+  } catch {
+    // Neon 不可用：cron 本轮跳过，降级期收藏/订阅的读写由 KV 镜像承载
+    return []
+  }
 }
 
 /** cron 用：推进订阅游标 */
 export async function updateXdnmbCursor(id: number, lastReplyId: number, lastReplyCount: number): Promise<void> {
   if (!isDbConfigured()) return
-  await useDb()
-    .update(schema.xdnmbSubs)
-    .set({ lastReplyId, lastReplyCount, updatedAt: sql`NOW()` })
-    .where(eq(schema.xdnmbSubs.id, id))
+  try {
+    await useDb()
+      .update(schema.xdnmbSubs)
+      .set({ lastReplyId, lastReplyCount, updatedAt: sql`NOW()` })
+      .where(eq(schema.xdnmbSubs.id, id))
+  } catch { /* Neon 不可用时跳过 */ }
 }
 
 // ──────────────── 我的发言（浏览时被动采集） ────────────────
@@ -3781,344 +4904,206 @@ export async function delXdnmbMyPost(id: number): Promise<void> {
   await useDb().delete(schema.xdnmbMyPosts).where(eq(schema.xdnmbMyPosts.id, id))
 }
 
-// ──────────────── 本地搜索索引（爬虫填充，全论坛搜索 + >>No.xxx 反查） ────────────────
+// ============================================================
+// 降级库管理（后台状态条 / 快照 / 回灌）
+// ============================================================
+export type DegradedModule = 'posts' | 'categories' | 'settings' | 'comments'
 
-/**
- * X岛索引 D1 binding（主站只读路径）。
- * 配置了 XDNMB_DB 时，search/find/stats/getThread 自动走 D1 边缘读（< 50ms，
- * 不占 Worker 子请求配额）；未配置时回退 Neon 路径（回滚兜底）。
- * Neon 中 xdnmb_index_* 表保留未删，回滚只需注释 wrangler.jsonc 的 d1_databases。
- */
-function getXdnmbD1(): D1Database | null {
-  return (getEnv() as { XDNMB_DB?: D1Database }).XDNMB_DB ?? null
+async function touchDegradedMeta(modules: DegradedModule[]): Promise<void> {
+  const meta = await degradedGet<{ updatedAt?: string; modules?: string[] }>('meta', {})
+  await degradedPut('meta', {
+    ...meta,
+    updatedAt: new Date().toISOString(),
+    modules: Array.from(new Set([...(meta.modules || []), ...modules])),
+  })
 }
 
-export type XdnmbIndexThreadInfo = {
-  id: number
-  fid: number | null
-  title: string
-  content: string
-  replyCount: number
-  lastReplyId: number
-  sage: number
-  admin: number
-  indexedAt: string
-}
-
-export type XdnmbIndexPostInfo = {
-  id: number
-  threadId: number
-  content: string
-  userHash: string
-  now: string
-  sage: number
-  admin: number
-  indexedAt: string
-}
-
-export type XdnmbIndexCursorInfo = {
-  kind: string
-  targetId: string
-  page: number
-  round: number
-  updatedAt: string
-}
-
-// upsert 串主楼（爬虫调用，不经 requireAdmin，由 cron 触发器调用）
-export async function upsertXdnmbIndexThread(input: {
-  id: number
-  fid?: number | null
-  title?: string
-  content?: string
-  replyCount?: number
-  lastReplyId?: number
-  sage?: number
-  admin?: number
-}): Promise<void> {
-  if (!isDbConfigured()) return
-  const id = Number(input.id)
-  if (!Number.isFinite(id) || id <= 0) return
-  await readWithSchemaFallback(() =>
-    useDb()
-      .insert(schema.xdnmbIndexThreads)
-      .values({
-        id,
-        fid: input.fid ?? null,
-        title: (input.title || '').slice(0, 200),
-        content: (input.content || '').slice(0, 8000),
-        replyCount: Number(input.replyCount ?? 0),
-        lastReplyId: Number(input.lastReplyId ?? 0),
-        sage: Number(input.sage ?? 0),
-        admin: Number(input.admin ?? 0),
-        indexedAt: sql`NOW()`,
-      })
-      .onConflictDoUpdate({
-        target: schema.xdnmbIndexThreads.id,
-        set: {
-          fid: input.fid ?? null,
-          title: (input.title || '').slice(0, 200),
-          content: (input.content || '').slice(0, 8000),
-          replyCount: Number(input.replyCount ?? 0),
-          lastReplyId: Number(input.lastReplyId ?? 0),
-          sage: Number(input.sage ?? 0),
-          admin: Number(input.admin ?? 0),
-          indexedAt: sql`NOW()`,
-        },
-      }),
-  )
-}
-
-// 批量 upsert 楼层（爬虫调用）
-export async function upsertXdnmbIndexPosts(posts: Array<{
-  id: number
-  threadId: number
-  content?: string
-  userHash?: string
-  now?: string
-  sage?: number
-  admin?: number
-}>): Promise<void> {
-  if (!isDbConfigured() || posts.length === 0) return
-  const values = posts.slice(0, 100).map((p) => ({
-    id: Number(p.id),
-    threadId: Number(p.threadId),
-    content: (p.content || '').slice(0, 4000),
-    userHash: (p.userHash || '').slice(0, 24),
-    now: (p.now || '').slice(0, 40),
-    sage: Number(p.sage ?? 0),
-    admin: Number(p.admin ?? 0),
-    indexedAt: sql`NOW()`,
-  }))
-  await readWithSchemaFallback(() =>
-    useDb()
-      .insert(schema.xdnmbIndexPosts)
-      .values(values)
-      .onConflictDoUpdate({
-        target: schema.xdnmbIndexPosts.id,
-        set: {
-          threadId: sql`EXCLUDED.thread_id`,
-          content: sql`EXCLUDED.content`,
-          userHash: sql`EXCLUDED.user_hash`,
-          now: sql`EXCLUDED.now`,
-          sage: sql`EXCLUDED.sage`,
-          admin: sql`EXCLUDED.admin`,
-          indexedAt: sql`NOW()`,
-        },
-      }),
-  )
-}
-
-/** 取一个串的已索引游标（lastReplyId / replyCount，用于增量判断） */
-export async function getXdnmbIndexThread(id: number): Promise<XdnmbIndexThreadInfo | null> {
-  const d1 = getXdnmbD1()
-  if (d1) return getXdnmbIndexThreadD1(d1, id)
-  if (!isDbConfigured()) return null
-  const rows = await readWithSchemaFallback(() =>
-    useDb().select().from(schema.xdnmbIndexThreads).where(eq(schema.xdnmbIndexThreads.id, id)).limit(1),
-  )
-  const r = rows[0]
-  if (!r) return null
-  return {
-    id: Number(r.id),
-    fid: r.fid == null ? null : Number(r.fid),
-    title: r.title || '',
-    content: r.content || '',
-    replyCount: Number(r.replyCount ?? 0),
-    lastReplyId: Number(r.lastReplyId ?? 0),
-    sage: Number(r.sage ?? 0),
-    admin: Number(r.admin ?? 0),
-    indexedAt: r.indexedAt.toISOString(),
+/** 把 Neon 当前数据复制到降级库（Neon 可用时；也可在恢复后作为基线） */
+export async function snapshotToDegraded(modules: DegradedModule[]): Promise<Record<string, number>> {
+  await requireAdmin()
+  const out: Record<string, number> = {}
+  if (modules.includes('posts')) {
+    const rows = await useDb().select().from(schema.posts).orderBy(desc(schema.posts.date), desc(schema.posts.id))
+    const posts = rows.map(mapDbPost)
+    if (!(await degradedPut('posts', posts))) throw new Error('降级库写入失败（检查 DEGRADED_DB_URL / 密钥）。')
+    // 同时刷新前台断库快照：已发布列表 + 每篇单文，保证额度耗尽后文章页仍可阅读
+    await publishDegradedSnapshots(posts)
+    const kv = getEnv().SG_CACHE
+    for (const p of posts) {
+      if (p.status === 'published') {
+        await safeKvPut(kv, `post:stale:${p.slug}`, JSON.stringify(p), PUBLISHED_STALE_TTL_SECONDS)
+      }
+    }
+    out.posts = posts.length
   }
-}
-
-/** >>No.xxx 直跳核心：从楼层 ID 反查父串 ID */
-export async function findXdnmbThreadByPostId(postId: number): Promise<{ threadId: number; post: XdnmbIndexPostInfo } | null> {
-  const d1 = getXdnmbD1()
-  if (d1) return findXdnmbThreadByPostIdD1(d1, postId)
-  if (!isDbConfigured()) return null
-  const rows = await readWithSchemaFallback(() =>
-    useDb().select().from(schema.xdnmbIndexPosts).where(eq(schema.xdnmbIndexPosts.id, postId)).limit(1),
-  )
-  const r = rows[0]
-  if (!r) return null
-  return {
-    threadId: Number(r.threadId),
-    post: {
-      id: Number(r.id),
-      threadId: Number(r.threadId),
-      content: r.content || '',
-      userHash: r.userHash || '',
-      now: r.now || '',
-      sage: Number(r.sage ?? 0),
-      admin: Number(r.admin ?? 0),
-      indexedAt: r.indexedAt.toISOString(),
-    },
+  if (modules.includes('categories')) {
+    const cats = await listCategoryInfoFromDb()
+    if (!(await degradedPut('categories', cats))) throw new Error('降级库写入失败。')
+    out.categories = cats.length
   }
-}
-
-export type XdnmbSearchHit = {
-  id: number
-  threadId: number
-  title: string
-  snippet: string
-  now: string
-  userHash: string
-  isMain: boolean // true=主楼命中，false=回复命中
-}
-
-/**
- * 全论坛搜索：在本地索引里按关键词查 threads.title/content 与 posts.content。
- * 用 pg_trgm 加速 ILIKE；中文不分词，按子串匹配（与 nmb-search 的 4get 行为一致）。
- * 返回 threadId 去重后的命中列表（前端可进一步定位）。
- */
-export async function searchXdnmbIndex(q: string, limit = 50): Promise<XdnmbSearchHit[]> {
-  const d1 = getXdnmbD1()
-  if (d1) return searchXdnmbIndexD1(d1, q, limit)
-  if (!isDbConfigured() || !q.trim()) return []
-  const term = q.trim().slice(0, 100)
-  const like = `%${term.replace(/[%_\\]/g, (m) => '\\' + m)}%`
-  const lmt = Math.max(1, Math.min(100, limit | 0))
-
-  // 主楼命中（threads）
-  const [threadRows, postRows] = await Promise.all([
-    readWithSchemaFallback(() =>
-      useDb()
-        .select({
-          id: schema.xdnmbIndexThreads.id,
-          threadId: schema.xdnmbIndexThreads.id,
-          title: schema.xdnmbIndexThreads.title,
-          content: schema.xdnmbIndexThreads.content,
-          now: schema.xdnmbIndexPosts.now,
-          userHash: schema.xdnmbIndexPosts.userHash,
-        })
-        .from(schema.xdnmbIndexThreads)
-        .leftJoin(schema.xdnmbIndexPosts, eq(schema.xdnmbIndexPosts.id, schema.xdnmbIndexThreads.id))
-        .where(or(ilike(schema.xdnmbIndexThreads.title, like), ilike(schema.xdnmbIndexThreads.content, like)))
-        .limit(lmt),
-    ).catch(() => []),
-    readWithSchemaFallback(() =>
-      useDb()
-        .select({
-          id: schema.xdnmbIndexPosts.id,
-          threadId: schema.xdnmbIndexPosts.threadId,
-          title: schema.xdnmbIndexThreads.title,
-          content: schema.xdnmbIndexPosts.content,
-          now: schema.xdnmbIndexPosts.now,
-          userHash: schema.xdnmbIndexPosts.userHash,
-        })
-        .from(schema.xdnmbIndexPosts)
-        .innerJoin(schema.xdnmbIndexThreads, eq(schema.xdnmbIndexThreads.id, schema.xdnmbIndexPosts.threadId))
-        .where(ilike(schema.xdnmbIndexPosts.content, like))
-        .limit(lmt * 2),
-    ).catch(() => []),
-  ])
-
-  const seen = new Set<number>()
-  const hits: XdnmbSearchHit[] = []
-  for (const r of threadRows) {
-    const tid = Number(r.threadId)
-    if (seen.has(tid)) continue
-    seen.add(tid)
-    hits.push({
-      id: Number(r.id),
-      threadId: tid,
-      title: r.title || '',
-      snippet: (r.content || '').slice(0, 200),
-      now: r.now || '',
-      userHash: r.userHash || '',
-      isMain: true,
-    })
+  if (modules.includes('settings')) {
+    const row = await getSettingsRowInternal(false)
+    const settings: AdminSettings = {
+      siteTitle: row.siteTitle || DEFAULT_SITE_TITLE,
+      siteDescription: row.siteDescription || DEFAULT_SITE_DESCRIPTION,
+      customCss: row.customCss || '',
+      adminEmails: row.adminEmails || '',
+      bannedWords: row.bannedWords || '',
+    }
+    if (!(await degradedPut('settings', settings))) throw new Error('降级库写入失败。')
+    out.settings = 1
   }
-  for (const r of postRows) {
-    const tid = Number(r.threadId)
-    if (seen.has(tid)) continue
-    seen.add(tid)
-    hits.push({
-      id: Number(r.id),
-      threadId: tid,
-      title: r.title || '',
-      snippet: (r.content || '').slice(0, 200),
-      now: r.now || '',
-      userHash: r.userHash || '',
-      isMain: false,
-    })
-  }
-  return hits.slice(0, lmt)
-}
-
-// ──────────────── 爬虫游标（cron 推进） ────────────────
-
-export async function getXdnmbIndexCursor(kind: string, targetId: string): Promise<XdnmbIndexCursorInfo | null> {
-  if (!isDbConfigured()) return null
-  const rows = await readWithSchemaFallback(() =>
-    useDb()
+  if (modules.includes('comments')) {
+    const rows = await useDb()
       .select()
-      .from(schema.xdnmbIndexCursors)
-      .where(and(eq(schema.xdnmbIndexCursors.kind, kind), eq(schema.xdnmbIndexCursors.targetId, targetId)))
-      .limit(1),
-  )
-  const r = rows[0]
-  if (!r) return null
-  return {
-    kind: r.kind,
-    targetId: r.targetId,
-    page: Number(r.page ?? 1),
-    round: Number(r.round ?? 0),
-    updatedAt: r.updatedAt.toISOString(),
+      .from(schema.comments)
+      .where(eq(schema.comments.status, 'published'))
+      .orderBy(desc(schema.comments.createdAt))
+      .limit(3000)
+    const comments: UserComment[] = rows.map((r) => ({
+      id: r.id,
+      postSlug: r.postSlug,
+      postTitle: '',
+      body: r.body,
+      createdAt: r.createdAt.toISOString(),
+      editedAt: r.editedAt ? r.editedAt.toISOString() : null,
+      status: r.status,
+      userName: r.userName,
+      userId: r.userId,
+    }))
+    if (!(await degradedPut('comments', comments))) throw new Error('降级库写入失败。')
+    out.comments = comments.length
   }
+  await touchDegradedMeta(modules)
+  return out
 }
 
-export async function upsertXdnmbIndexCursor(input: {
-  kind: string
-  targetId: string
-  page: number
-  round?: number
-}): Promise<void> {
-  if (!isDbConfigured()) return
-  await readWithSchemaFallback(() =>
-    useDb()
-      .insert(schema.xdnmbIndexCursors)
+/** 把降级库内容写回 Neon（Neon 恢复后手动触发） */
+export async function backfillFromDegraded(modules: DegradedModule[]): Promise<Record<string, number>> {
+  await requireAdmin()
+  const out: Record<string, number> = {}
+  if (modules.includes('settings')) {
+    const s = await degradedGet<AdminSettings>('settings', DEFAULT_ADMIN_SETTINGS)
+    await useDb()
+      .insert(schema.settings)
       .values({
-        kind: input.kind,
-        targetId: input.targetId,
-        page: Number(input.page),
-        round: Number(input.round ?? 0),
+        id: 1,
+        siteTitle: s.siteTitle?.trim().slice(0, 120) || null,
+        siteDescription: s.siteDescription?.trim().slice(0, 500) || null,
+        customCss: s.customCss?.slice(0, 100_000) || null,
+        adminEmails: s.adminEmails?.trim().slice(0, 2000) || null,
+        bannedWords: s.bannedWords?.trim().slice(0, 5000) || null,
         updatedAt: sql`NOW()`,
       })
       .onConflictDoUpdate({
-        target: [schema.xdnmbIndexCursors.kind, schema.xdnmbIndexCursors.targetId],
+        target: schema.settings.id,
         set: {
-          page: Number(input.page),
-          round: Number(input.round ?? 0),
+          siteTitle: s.siteTitle?.trim().slice(0, 120) || null,
+          siteDescription: s.siteDescription?.trim().slice(0, 500) || null,
+          customCss: s.customCss?.slice(0, 100_000) || null,
+          adminEmails: s.adminEmails?.trim().slice(0, 2000) || null,
+          bannedWords: s.bannedWords?.trim().slice(0, 5000) || null,
           updatedAt: sql`NOW()`,
         },
-      }),
-  )
+      })
+    _settingsCache = null
+    out.settings = 1
+  }
+  if (modules.includes('categories')) {
+    const cats = await degradedGet<CategoryInfo[]>('categories', [])
+    let n = 0
+    for (const c of cats) {
+      await useDb()
+        .insert(schema.categories)
+        .values({ name: c.name, nameEn: c.nameEn ?? null, nameRu: c.nameRu ?? null })
+        .onConflictDoNothing()
+      await useDb()
+        .update(schema.categories)
+        .set({ nameEn: c.nameEn ?? null, nameRu: c.nameRu ?? null })
+        .where(eq(schema.categories.name, c.name))
+      n++
+    }
+    out.categories = n
+    invalidateCategoryHtml(cats.map((c) => c.name))
+  }
+  if (modules.includes('posts')) {
+    const posts = await degradedGet<PostData[]>('posts', [])
+    let n = 0
+    for (const p of posts) {
+      const values = {
+        slug: p.slug,
+        title: p.title,
+        summary: p.summary || '',
+        content: p.content || '',
+        categories: p.categories || [],
+        status: p.status,
+        date: p.date,
+        language: p.language,
+        translationKey: p.translationKey,
+        downloadable: !!p.downloadable,
+        author: storedAuthor(p.author),
+        updatedAt: sql`NOW()`,
+      }
+      const existing = await useDb()
+        .select({ id: schema.posts.id })
+        .from(schema.posts)
+        .where(eq(schema.posts.slug, p.slug))
+        .limit(1)
+      if (existing.length) {
+        await useDb().update(schema.posts).set(values).where(eq(schema.posts.slug, p.slug))
+      } else {
+        await useDb().insert(schema.posts).values(values)
+      }
+      n++
+    }
+    out.posts = n
+    invalidatePublishedCache()
+    await listPublishedPostsDetailed(10_000, false, true).catch(() => undefined)
+  }
+  return out
 }
 
-/** cron 用：取所有游标，决定下一轮要爬哪条时间线/版面 */
-export async function listXdnmbIndexCursors(): Promise<XdnmbIndexCursorInfo[]> {
-  if (!isDbConfigured()) return []
-  const rows = await readWithSchemaFallback(() => useDb().select().from(schema.xdnmbIndexCursors))
-  return rows.map((r) => ({
-    kind: r.kind,
-    targetId: r.targetId,
-    page: Number(r.page ?? 1),
-    round: Number(r.round ?? 0),
-    updatedAt: r.updatedAt.toISOString(),
-  }))
+export type DbDegradedStatus = {
+  configured: boolean
+  forced: DegradedMode
+  active: boolean
+  neonOk: boolean
+  degradedOk: boolean
+  lastSyncedAt: string | null
+  lastModules: string[]
 }
 
-/** 取本地索引统计（前端显示覆盖量） */
-export async function getXdnmbIndexStats(): Promise<{ threads: number; posts: number; cursors: number; recrawlPending?: number; deletedThreads?: number; deletedPosts?: number }> {
-  const d1 = getXdnmbD1()
-  if (d1) return getXdnmbIndexStatsD1(d1)
-  if (!isDbConfigured()) return { threads: 0, posts: 0, cursors: 0 }
-  const [t, p, c] = await Promise.all([
-    useDb().select({ c: sql<number>`count(*)::int` }).from(schema.xdnmbIndexThreads).catch(() => [{ c: 0 }]),
-    useDb().select({ c: sql<number>`count(*)::int` }).from(schema.xdnmbIndexPosts).catch(() => [{ c: 0 }]),
-    useDb().select({ c: sql<number>`count(*)::int` }).from(schema.xdnmbIndexCursors).catch(() => [{ c: 0 }]),
-  ])
-  return { threads: Number(t[0]?.c ?? 0), posts: Number(p[0]?.c ?? 0), cursors: Number(c[0]?.c ?? 0) }
+export async function getDbDegradedStatus(): Promise<DbDegradedStatus> {
+  await requireAdmin()
+  const forced = await getForcedMode()
+  const configured = degradedConfigured()
+  let neonOk = false
+  if (isDbConfigured()) {
+    try {
+      await withDbTimeout(useDb().execute(sql`SELECT 1`), 4_000, 'Neon 探活')
+      neonOk = true
+    } catch { /* 不可用 */ }
+  }
+  const degradedOk = configured ? await degradedHealth() : false
+  const meta = configured ? await degradedGet<{ updatedAt?: string; modules?: string[] }>('meta', {}) : {}
+  return {
+    configured,
+    forced,
+    active: await isDegradedActive(),
+    neonOk,
+    degradedOk,
+    lastSyncedAt: meta.updatedAt ?? null,
+    lastModules: meta.modules || [],
+  }
 }
 
+export async function setDbDegradedMode(mode: DegradedMode): Promise<DbDegradedStatus> {
+  await requireAdmin()
+  if (mode === 'auto') {
+    await clearNeonDown()
+    await setForcedMode('auto')
+  } else {
+    await setForcedMode(mode)
+  }
+  return getDbDegradedStatus()
+}

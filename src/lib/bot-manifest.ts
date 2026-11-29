@@ -59,6 +59,7 @@ export const BOT_MANIFEST = {
     '所有写操作以 BOT_EMAIL 账号落库；该邮箱必须在 ADMIN_EMAILS 内。',
     '彩蛋 HTML 上限 512KB；附件单次 base64 上传上限 4MB（解码后）。',
     '覆盖范围：文章/评论/分类/彩蛋/附件/站点设置/关于与友链/用户资料与标签/警告/反馈。X 岛匿名版与网络分享不在此接口内。',
+    'posts.search 覆盖数据库文章、content/posts 静态文章，以及化学命名法专题（/chem-nomenclature）；专题命中以 kind=chem-nomenclature 标出，url 即专题页路径。',
   ],
   actions: [
     { name: 'ping', params: {}, returns: '{ ok, bot, actions: 当前开放动作数 }', example: { action: 'ping' } },
@@ -108,7 +109,7 @@ export const BOT_MANIFEST = {
         q: '必填，检索词（≤100 字）',
         limit: '可选，默认 20，最多 50',
       },
-      returns: '{ ok, total, results[{ slug, title, status, date, matches[{ line, text }] }] }（每篇最多 3 处命中行）',
+      returns: '{ ok, total, results[{ slug, title, status, date, kind, url, matches[{ line, text }] }] }（每条最多 3 处命中行；kind=post 时 url=/posts/<slug>，kind=chem-nomenclature 时 url 指向化学命名法专题页）',
       example: { action: 'posts.search', q: 'VSEPR' },
     },
     {

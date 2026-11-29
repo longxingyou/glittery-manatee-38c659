@@ -97,6 +97,11 @@ export function LessonPage({ les, source }: { les: LessonMeta; source?: string }
   const fabRef = React.useRef<HTMLButtonElement>(null)
   const book = bookOfLesson(les)
   const neighbors = lessonNeighbors(les)
+  // 化学命名法专题有独立 URL；同册内跳转保持在专题内，避免落到课程中心
+  const isChem = book?.subject === 'chemistry'
+  const docTo = (isChem ? '/chem-nomenclature/$slug' : '/lessons/$lessonId') as never
+  const docParams = (id: string) =>
+    (isChem ? { slug: id.replace(/^cn-/, '') } : { lessonId: id }) as never
 
   // 记住上次阅读：课程中心的「继续阅读」读这个 key
   React.useEffect(() => {
@@ -194,12 +199,23 @@ export function LessonPage({ les, source }: { les: LessonMeta; source?: string }
       {/* 顶部工具条：所有课都在同一位置，不再有第二处「目录 / 打印」入口 */}
       <div className="les-bar no-print">
         {/* 窄屏不出现书名入口：抽屉顶部已有书名，工具栏只留「课程中心 / 课程与小节 / 打印」三项 */}
-        <Link to="/lessons" search={() => ({ book: les.book })} className="les-back">
-          <ChevronLeft size={14} />
-          {t('les.back')}
-        </Link>
+        {isChem ? (
+          <Link to="/chem-nomenclature" className="les-back">
+            <ChevronLeft size={14} />
+            化学命名法
+          </Link>
+        ) : (
+          <Link to="/lessons" search={() => ({ book: les.book })} className="les-back">
+            <ChevronLeft size={14} />
+            {t('les.back')}
+          </Link>
+        )}
         {book && !book.reserved && (
-          <Link to="/lessons" search={{ book: book.id }} className="les-bar-book">{book.title}</Link>
+          isChem ? (
+            <Link to="/chem-nomenclature" className="les-bar-book">{book.title}</Link>
+          ) : (
+            <Link to="/lessons" search={{ book: book.id }} className="les-bar-book">{book.title}</Link>
+          )
         )}
         <div className="les-bar-actions">
           <button type="button" className="les-bar-btn" onClick={doPrint}>
@@ -246,7 +262,7 @@ export function LessonPage({ les, source }: { les: LessonMeta; source?: string }
           {/* 上一课 / 下一课（同册书内按 LESSONS 顺序） */}
           <nav className="les-prevnext no-print">
             {neighbors.prev ? (
-              <Link to="/lessons/$lessonId" params={{ lessonId: neighbors.prev.id }} className="les-pn prev" aria-label={t('les.prev')}>
+              <Link to={docTo} params={docParams(neighbors.prev.id)} className="les-pn prev" aria-label={t('les.prev')}>
                 <ArrowLeft size={14} />
                 <span className="les-pn-title">{neighbors.prev.title}</span>
               </Link>
@@ -254,7 +270,7 @@ export function LessonPage({ les, source }: { les: LessonMeta; source?: string }
               <span />
             )}
             {neighbors.next ? (
-              <Link to="/lessons/$lessonId" params={{ lessonId: neighbors.next.id }} className="les-pn next" aria-label={t('les.next')}>
+              <Link to={docTo} params={docParams(neighbors.next.id)} className="les-pn next" aria-label={t('les.next')}>
                 <span className="les-pn-title">{neighbors.next.title}</span>
                 <ArrowRight size={14} />
               </Link>
@@ -329,6 +345,10 @@ function LessonNav({
 }) {
   const t = useT()
   const items = LESSONS.filter((m) => m.book === les.book)
+  // 专题（化学命名法）在册内保持独立 URL
+  const chemBook = bookOfLesson(les)?.subject === 'chemistry'
+  const navTo = (chemBook ? '/chem-nomenclature/$slug' : '/lessons/$lessonId') as never
+  const navParams = (id: string) => (chemBook ? { slug: id.replace(/^cn-/, '') } : { lessonId: id }) as never
   const hasSections = headings.length >= 2
   const [tab, setTab] = React.useState<'sections' | 'lessons'>('sections')
 
@@ -350,8 +370,8 @@ function LessonNav({
             {rows.map((m) => (
               <Link
                 key={m.id}
-                to="/lessons/$lessonId"
-                params={{ lessonId: m.id }}
+                to={navTo}
+                params={navParams(m.id)}
                 className={`les-nav-item${rich ? ' rich' : ''}${m.id === les.id ? ' active' : ''}`}
                 onClick={rich ? onNavigate : undefined}
               >

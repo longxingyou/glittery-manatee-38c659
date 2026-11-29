@@ -37,7 +37,6 @@ import {
   UserRound,
   Users,
   Inbox,
-  MessageSquare,
   MessageSquareWarning,
   Eraser,
   Egg,
@@ -162,6 +161,46 @@ const deletePostFn = createServerFn({ method: 'POST' })
     return { ok: true }
   })
 
+// ── 降级库状态与管理（Neon 额度耗尽时后台仍可读写）──
+type DegradedStatusView = {
+  configured: boolean
+  forced: 'auto' | 'degraded' | 'neon'
+  active: boolean
+  neonOk: boolean
+  degradedOk: boolean
+  lastSyncedAt: string | null
+  lastModules: string[]
+}
+const degradedModules = ['posts', 'categories', 'settings', 'comments'] as const
+
+const degradedStatusFn = createServerFn({ method: 'GET' }).handler(
+  async (): Promise<DegradedStatusView> => {
+    const mod = await import('../../../db/index.js')
+    return mod.getDbDegradedStatus()
+  },
+)
+
+const setDegradedModeFn = createServerFn({ method: 'POST' })
+  .inputValidator((input) => z.object({ mode: z.enum(['auto', 'degraded', 'neon']) }).parse(input))
+  .handler(async ({ data }): Promise<DegradedStatusView> => {
+    const mod = await import('../../../db/index.js')
+    return mod.setDbDegradedMode(data.mode)
+  })
+
+const snapshotDegradedFn = createServerFn({ method: 'POST' })
+  .inputValidator((input) => z.object({ modules: z.array(z.enum(degradedModules)) }).parse(input))
+  .handler(async ({ data }): Promise<Record<string, number>> => {
+    const mod = await import('../../../db/index.js')
+    return mod.snapshotToDegraded(data.modules)
+  })
+
+const backfillDegradedFn = createServerFn({ method: 'POST' })
+  .inputValidator((input) => z.object({ modules: z.array(z.enum(degradedModules)) }).parse(input))
+  .handler(async ({ data }): Promise<Record<string, number>> => {
+    const mod = await import('../../../db/index.js')
+    return mod.backfillFromDegraded(data.modules)
+  })
+
 export const dashboardFn = createServerFn({ method: 'GET' }).handler(
   async (): Promise<{ posts: PostData[]; categories: CategoryInfo[]; attachments: AttachmentPublic[] }> => {
     const mod = await import('../../../db/index.js')
@@ -190,7 +229,8 @@ const getPostForEditFn = createServerFn({ method: 'GET' })
       mod.listDbPosts(true),
     ])
     if (!post) throw new Error('文章不存在。')
-    const attachments = await mod.listAttachmentsAdmin(post.slug)
+    // 降级期附件元数据查不到不应阻断改稿
+    const attachments = await mod.listAttachmentsAdmin(post.slug).catch(() => [] as AttachmentPublic[])
     return { post, attachments, categories, posts }
   })
 
@@ -448,7 +488,6 @@ export function AdminLayout() {
           <Link to="/admin/network" className="admin-nav-item" onClick={closeOnNav}><Globe size={17} /><span>{t('admin.nav.network')}</span></Link>
           <Link to="/admin/traffic" className="admin-nav-item" onClick={closeOnNav}><Activity size={17} /><span>{t('admin.nav.traffic')}</span></Link>
           <Link to="/admin/xdnmb" className="admin-nav-item" onClick={closeOnNav}><Flame size={17} /><span>{t('admin.nav.xdnmb')}</span></Link>
-          <Link to="/admin/c233" className="admin-nav-item" onClick={closeOnNav}><MessageSquare size={17} /><span>{t('admin.nav.c233')}</span></Link>
           <Link to="/admin/settings" className="admin-nav-item" onClick={closeOnNav}><SettingsIcon size={17} /><span>{t('admin.nav.settings')}</span></Link>
           <a className="admin-nav-item" href="/" target="_blank" rel="noreferrer"><Home size={17} /><span>{t('admin.nav.site')}</span></a>
           <a className="admin-nav-item" href="/rss.xml" target="_blank" rel="noreferrer"><FileDown size={17} /><span>{t('admin.nav.rss')}</span></a>
@@ -489,6 +528,125 @@ export function AdminLayout() {
 }
 
 // =================================================================
+// 降级库状态条：Neon 额度耗尽时后台仍可读写，恢复后一键回灌
+// =================================================================
+function DegradedDbPanel({ onChanged }: { onChanged?: () => void }) {
+  const [st, setSt] = React.useState<DegradedStatusView | null>(null)
+  const [busy, setBusy] = React.useState('')
+  const [msg, setMsg] = React.useState('')
+
+  const refresh = React.useCallback(async () => {
+    try {
+      setSt(await degradedStatusFn())
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : '读取降级库状态失败')
+    }
+  }, [])
+  React.useEffect(() => { void refresh() }, [refresh])
+
+  const setMode = async (mode: 'auto' | 'degraded' | 'neon') => {
+    setBusy(`mode:${mode}`)
+    setMsg('')
+    try {
+      setSt(await setDegradedModeFn({ data: { mode } }))
+      setMsg(mode === 'degraded' ? '已强制切换到降级库' : mode === 'neon' ? '已强制使用 Neon' : '已恢复自动模式')
+      onChanged?.()
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : '切换失败')
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const run = async (kind: 'sync' | 'backfill', modules: Array<typeof degradedModules[number]>, label: string) => {
+    setBusy(`${kind}:${label}`)
+    setMsg('')
+    try {
+      const r = kind === 'sync'
+        ? await snapshotDegradedFn({ data: { modules } })
+        : await backfillDegradedFn({ data: { modules } })
+      const detail = Object.entries(r).map(([k, v]) => `${k}=${v}`).join('，')
+      setMsg(`${kind === 'sync' ? '已同步到降级库' : '已回灌到 Neon'}：${detail || '无数据'}`)
+      await refresh()
+      if (kind === 'backfill') onChanged?.()
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : '操作失败')
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const modules: Array<{ key: typeof degradedModules[number]; label: string }> = [
+    { key: 'posts', label: '文章' },
+    { key: 'categories', label: '分类' },
+    { key: 'settings', label: '站点设置' },
+    { key: 'comments', label: '评论（只读快照）' },
+  ]
+
+  return (
+    <div className="degraded-bar">
+      <div className="degraded-head">
+        <div>
+          <strong>数据库降级</strong>
+          <span className="degraded-sub">Neon 额度耗尽时，后台读写落到 VPS 降级库；恢复后手动回灌。</span>
+        </div>
+        <div className="degraded-pills">
+          <span className={`degraded-pill ${st?.neonOk ? 'ok' : 'bad'}`}>Neon {st?.neonOk ? '可用' : '不可用'}</span>
+          <span className={`degraded-pill ${st?.degradedOk ? 'ok' : 'bad'}`}>降级库 {st?.configured ? (st.degradedOk ? '可用' : '不可达') : '未配置'}</span>
+          <span className={`degraded-pill ${st?.active ? 'warn' : 'ok'}`}>当前 {st?.active ? '降级库' : 'Neon'}</span>
+        </div>
+      </div>
+
+      <div className="degraded-modes">
+        <button type="button" className={`ghost-button small${st?.forced === 'auto' ? ' active' : ''}`} disabled={!!busy} onClick={() => void setMode('auto')}>自动切换</button>
+        <button type="button" className={`ghost-button small${st?.forced === 'degraded' ? ' active' : ''}`} disabled={!!busy || !st?.configured} onClick={() => void setMode('degraded')}>强制降级库</button>
+        <button type="button" className={`ghost-button small${st?.forced === 'neon' ? ' active' : ''}`} disabled={!!busy} onClick={() => void setMode('neon')}>强制 Neon</button>
+      </div>
+
+      {!st?.configured && (
+        <p className="degraded-hint">
+          未配置降级库：请在 Cloudflare 设置 <code>DEGRADED_DB_URL</code>（如 <code>https://gw.loong.me.uk</code>）与 <code>DEGRADED_DB_SECRET</code>，网关侧同名变量填写同一个密钥。
+        </p>
+      )}
+
+      {st?.configured && (
+        <div className="degraded-rows">
+          {modules.map((m) => (
+            <div className="degraded-row" key={m.key}>
+              <span className="degraded-module">{m.label}</span>
+              <button type="button" className="ghost-button small" disabled={!!busy || !st.neonOk} onClick={() => void run('sync', [m.key], m.key)}>
+                {busy === `sync:${m.key}` ? '同步中…' : '同步到降级库'}
+              </button>
+              {m.key === 'comments' ? (
+                <span className="degraded-module" style={{ minWidth: 0, color: 'var(--muted)' }}>只读快照，无需回灌</span>
+              ) : (
+                <button type="button" className="ghost-button small" disabled={!!busy || !st.degradedOk} onClick={() => void run('backfill', [m.key], m.key)}>
+                  {busy === `backfill:${m.key}` ? '回灌中…' : '回灌到 Neon'}
+                </button>
+              )}
+            </div>
+          ))}
+          <div className="degraded-row degraded-row-all">
+            <span className="degraded-module">全部</span>
+            <button type="button" className="primary-button small" disabled={!!busy || !st.neonOk} onClick={() => void run('sync', [...degradedModules], 'all')}>
+              {busy === 'sync:all' ? '同步中…' : '同步全部'}
+            </button>
+            <button type="button" className="primary-button small" disabled={!!busy || !st.degradedOk} onClick={() => void run('backfill', ['posts', 'categories', 'settings'], 'all')}>
+              {busy === 'backfill:all' ? '回灌中…' : '回灌全部'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="degraded-foot">
+        <span>上次同步：{st?.lastSyncedAt ? new Date(st.lastSyncedAt).toLocaleString() : '从未'}</span>
+        {msg && <span className="degraded-msg">{msg}</span>}
+        <button type="button" className="ghost-button small" disabled={!!busy} onClick={() => void refresh()}>刷新状态</button>
+      </div>
+    </div>
+  )
+}
+
 // 仪表盘：文章列表 + 新建 + 状态/分类徽章 + 删除确认
 // =================================================================
 export function AdminDashboard() {
@@ -552,6 +710,7 @@ export function AdminDashboard() {
         </div>
         <Link to="/admin/posts/new" className="primary-button"><CirclePlus size={16} />{t('admin.new.post')}</Link>
       </div>
+      <DegradedDbPanel onChanged={() => void load()} />
       <div className="stat-grid">
         <div className="stat-card tone-1"><span>{t('admin.dash.stat.draft')}</span><b>{data?.posts.filter((p) => p.status === 'draft').length ?? 0}</b></div>
         <div className="stat-card tone-2"><span>{t('admin.dash.stat.published')}</span><b>{data?.posts.filter((p) => p.status === 'published').length ?? 0}</b></div>

@@ -120,6 +120,10 @@ export const BOOKS: BookMeta[] = [
   // 把书编成课后，在 content/misc-lessons/<课程>/ 放 md，再把这条 slot 改成真实条目；
   // 需要区分学科时在 title/hint 里写（如「数学 · 数学分析（一）」），不再单开分区。
   { id: 'lib-linalg', subject: 'misc', title: '数学 · 线性代数', hint: 'Axler《线性代数应该这样学》第四版 · 38 讲 +《行列式入门》专题补充' },
+  // ── 化学命名法专题 ──
+  // 不进课程中心（/lessons）列表，走独立入口 /chem-nomenclature；
+  // 复用本册的阅读页与 markdown 渲染（KaTeX / callout / 表格 / 锚点）。
+  { id: 'chem-nom', subject: 'chemistry', title: '化学命名法完全指南', hint: 'IUPAC 红皮书 / 蓝皮书 / 紫皮书 · CCS 2017 · ИЮПАК 俄语体系 · 三语速查 · 交互实验室' },
 ]
 
 export const LESSONS: LessonMeta[] = [
@@ -228,6 +232,19 @@ export const LESSONS: LessonMeta[] = [
   { id: 'la-a3', file: 'misc-lessons/linear-algebra/A3-数值线性代数.md', title: 'A3-数值线性代数', hint: 'A3-数值线性代数', group: 'lesson', book: 'lib-linalg' },
   { id: 'la-s1', file: 'misc-lessons/linear-algebra/S1-符号表.md', title: 'S1-符号表', hint: 'S1-符号表', group: 'lesson', book: 'lib-linalg' },
   { id: 'la-s2', file: 'misc-lessons/linear-algebra/S2-定理速查.md', title: 'S2-定理速查', hint: 'S2-定理速查', group: 'lesson', book: 'lib-linalg' },
+  // ── 《化学命名法完全指南》 独立专题（cn- 前缀，文件在 chemistry-lessons/chem-nomenclature/）──
+  // 入口 /chem-nomenclature；id 与 URL slug 一一对应（cn-<slug>），保证深链稳定。
+  { id: 'cn-overview', file: 'chemistry-lessons/chem-nomenclature/00-overview.md', title: '总览与学习路线', hint: '系列定位 · 阅读顺序 · 为什么先吃透 IUPAC', group: 'global', book: 'chem-nom' },
+  { id: 'cn-inorganic', file: 'chemistry-lessons/chem-nomenclature/01-inorganic.md', title: '01 无机化学命名法', hint: 'Table VI 元素顺序 · 二元化合物与离子 · 含氧酸阶梯 · 配位加合命名', group: 'lesson', book: 'chem-nom' },
+  { id: 'cn-organic', file: 'chemistry-lessons/chem-nomenclature/02-organic.md', title: '02 有机化学命名法', hint: '取代命名七步 · 特性基团优先次序 · 母体氢化物 · PIN 与保留名', group: 'lesson', book: 'chem-nom' },
+  { id: 'cn-polymer', file: 'chemistry-lessons/chem-nomenclature/03-polymer.md', title: '03 高分子常用命名', hint: '来源命名 vs 结构命名 · 共聚连接词 · PE/PP/PVC/PET 缩写', group: 'lesson', book: 'chem-nom' },
+  { id: 'cn-analytical', file: 'chemistry-lessons/chem-nomenclature/04-analytical.md', title: '04 分析、物化与前沿材料', hint: 'EDTA / 缓冲液 / 色谱溶剂 · 电化学图式 · 六大前沿材料命名', group: 'lesson', book: 'chem-nom' },
+  { id: 'cn-biochem', file: 'chemistry-lessons/chem-nomenclature/05-biochem.md', title: '05 生物化学与进阶有机', hint: '20 种氨基酸编码 · 糖脂核酸 · EC 编号 · 稠环与轴手性', group: 'lesson', book: 'chem-nom' },
+  { id: 'cn-informatics', file: 'chemistry-lessons/chem-nomenclature/06-informatics.md', title: '06 化学信息学与安全命名', hint: 'CAS 校验位 · SMILES/BigSMILES · InChIKey · GHS 与 NFPA 704', group: 'lesson', book: 'chem-nom' },
+  { id: 'cn-stereo', file: 'chemistry-lessons/chem-nomenclature/07-stereochemistry.md', title: '07 立体化学表示法', hint: 'CIP 重键展开 · 楔虚 R/S · 费歇尔 / 纽曼 / 椅式 / 哈沃斯', group: 'lesson', book: 'chem-nom' },
+  { id: 'cn-china', file: 'chemistry-lessons/chem-nomenclature/08-china.md', title: '08 中国化学命名法', hint: '113–118 新元素定名 · 无机含氧酸中文规则 · 2017 版六大改动', group: 'lesson', book: 'chem-nom' },
+  { id: 'cn-russia', file: 'chemistry-lessons/chem-nomenclature/09-russia.md', title: '09 俄罗斯化学命名法', hint: '俄语酸后缀 · 阴离子前置语序 · 西里尔字母序差异 · ГОСТ 缩写', group: 'lesson', book: 'chem-nom' },
+  { id: 'cn-trilingual', file: 'chemistry-lessons/chem-nomenclature/10-trilingual.md', title: '10 英中俄速查对照表', hint: '元素 / 含氧酸 / 配体 / 官能团 / 溶剂 / 聚合物 六合一', group: 'lesson', book: 'chem-nom' },
   // <<<LA-LESSONS-END>>>
 ]
 

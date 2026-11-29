@@ -10,6 +10,8 @@ import { getPublicOrigin } from './lib/server-env'
 import { bookOfLesson, findLesson, loadLessonSource } from './lib/lessons'
 import { dashboardFn } from './components/ui/card'
 import { PeriodicTableSkeleton } from './components/periodic-table-skeleton'
+import { ChemNomenclatureIndex } from './components/chem-nomenclature-index'
+import { ChemLab } from './components/chem-lab'
 
 // 直达 /periodic-table 时立刻开始下载表格 chunk（与框架水合并行），
 // 只在该路径生效，其它页面不会为它多付一个请求。
@@ -59,7 +61,6 @@ const PeriodicTable = React.lazy(async () => {
 const LessonsIndex = React.lazy(() => import('./components/lessons-index').then((m) => ({ default: m.LessonsIndex })))
 const LessonPage = React.lazy(() => import('./components/lesson-page').then((m) => ({ default: m.LessonPage })))
 const XdnmbBrowser = React.lazy(() => import('./components/xdnmb-browser').then((m) => ({ default: m.XdnmbBrowser })))
-const Chan233Browser = React.lazy(() => import('./components/chan233-browser').then((m) => ({ default: m.Chan233Browser })))
 const AdminGateWrap = React.lazy(() => import('./components/ui/card').then((m) => ({ default: m.AdminGateWrap })))
 
 type AnyLazy = LazyExoticComponent<ComponentType<unknown>>
@@ -169,12 +170,6 @@ export const getRouter = async () => {
     getParentRoute: () => adminRoute,
     component: wrap(XdnmbBrowser as unknown as AnyLazy),
   })
-  const adminChan233Route = createRoute({
-    path: 'c233',
-    getParentRoute: () => adminRoute,
-    component: wrap(Chan233Browser as unknown as AnyLazy),
-  })
-
   // /share：网络工具分享模式的公开页（免登录，凭 SG_SHARE cookie 访问 /api/net）
   // 不走 AdminGateWrap；页面挂载时经 /api/net?action=share_info 自检，invalid 则显示拒绝提示
   const shareRoute = createRoute({
@@ -288,6 +283,84 @@ export const getRouter = async () => {
   // 其 server.handlers 会被编译器在客户端构建中正确剥离；
   // 不能在此用编程式 createRoute 注册服务端 handler，否则静态导入的 db 链
   // 不会被 tree-shaking，会把 SSR 运行时拖入客户端 bundle。
+  // /chem-nomenclature：化学命名法专题首页（独立于课程中心）
+  const chemIndexRoute = createRoute({
+    path: '/chem-nomenclature',
+    getParentRoute: () => root,
+    head: () => {
+      const origin = getPublicOrigin()
+      const title = '化学命名法完全指南 · IUPAC / CCS / ИЮПАК'
+      return {
+        meta: [
+          { title },
+          {
+            name: 'description',
+            content: '以 IUPAC 无机 / 有机 / 高分子命名为主线，横向对照中国化学会 2017 规范与俄罗斯俄语体系，附三语速查与交互实验室。',
+          },
+          { property: 'og:title', content: title },
+          ...(origin ? [{ property: 'og:url', content: `${origin}/chem-nomenclature` }] : []),
+        ],
+        links: origin ? [{ rel: 'canonical', href: `${origin}/chem-nomenclature` }] : [],
+      }
+    },
+    component: function ChemIndexPage() {
+      return (
+        <div style={{ maxWidth: 1180, margin: '0 auto', padding: '28px 16px 56px' }}>
+          <ChemNomenclatureIndex />
+        </div>
+      )
+    },
+  })
+
+  // /chem-nomenclature/$slug：单篇正文，复用课程阅读页
+  const chemDetailRoute = createRoute({
+    path: '/chem-nomenclature/$slug',
+    getParentRoute: () => root,
+    beforeLoad: ({ params }) => {
+      if (!findLesson(`cn-${params.slug}`)) throw notFound()
+    },
+    loader: async ({ params }) => {
+      const les = findLesson(`cn-${params.slug}`)
+      if (!les) throw notFound()
+      const source = await loadLessonSource(les.file)
+      await ensureMathForSource(source ?? '')
+      return { les, source }
+    },
+    head: ({ loaderData, params }) => {
+      if (!loaderData) return {}
+      const origin = getPublicOrigin()
+      const canonical = origin ? `${origin}/chem-nomenclature/${params.slug}` : `/chem-nomenclature/${params.slug}`
+      const title = `${loaderData.les.title} · 化学命名法完全指南`
+      return {
+        meta: [
+          { title },
+          { name: 'description', content: loaderData.les.hint },
+          { property: 'og:title', content: title },
+          { property: 'og:url', content: canonical },
+        ],
+        links: [{ rel: 'canonical', href: canonical }],
+      }
+    },
+    component: function ChemDetailPage() {
+      const data = chemDetailRoute.useLoaderData()
+      return (
+        <React.Suspense fallback={<AdminLoading />}>
+          <LessonPage les={data.les} source={data.source} />
+        </React.Suspense>
+      )
+    },
+  })
+
+  // /chem-lab：交互实验室（同源 iframe 承载单文件 HTML）
+  const chemLabRoute = createRoute({
+    path: '/chem-lab',
+    getParentRoute: () => root,
+    head: () => ({ meta: [{ title: '化学命名法交互实验室' }] }),
+    component: function ChemLabPage() {
+      return <ChemLab />
+    },
+  })
+
   const adminWithChildren = adminRoute.addChildren([
     adminIndexRoute,
     adminPostsRoute,
@@ -300,7 +373,6 @@ export const getRouter = async () => {
     adminNetworkRoute,
     adminTrafficRoute,
     adminXdnmbRoute,
-    adminChan233Route,
     adminSettingsRoute,
   ])
 
@@ -318,6 +390,8 @@ export const getRouter = async () => {
     ...(hasPath('/russian') ? [] : [russianRoute]),
     ...(hasPath('/periodic-table') ? [] : [periodicTableRoute]),
     ...(hasPath('/lessons') ? [] : [lessonsRoute, lessonDetailRoute]),
+    ...(hasPath('/chem-nomenclature') ? [] : [chemIndexRoute, chemDetailRoute]),
+    ...(hasPath('/chem-lab') ? [] : [chemLabRoute]),
   ]
 
   const router = createRouter({

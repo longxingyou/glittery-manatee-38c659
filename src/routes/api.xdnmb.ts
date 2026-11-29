@@ -21,8 +21,8 @@ import type { XSubmitInput } from '../lib/xdnmb-server.js'
 /**
  * /api/xdnmb —— X 岛匿名版浏览（仅管理员，不开放分享）。
  *
- * - GET  action=forums|timelines|showf|timeline|thread|ref|feed|myposts|img|tracked|search|index_search|index_stats
- * - POST action=settings_get|settings_save|cookie_*|fav_*|feed_add|feed_del|myposts_see|myposts_del|index_crawl|index_seed（JSON）
+ * - GET  action=forums|timelines|showf|timeline|thread|ref|feed|myposts|img|tracked|search
+ * - POST action=settings_get|settings_save|cookie_*|fav_*|feed_add|feed_del|myposts_see|myposts_del（JSON）
  * - POST action=reply|postthread（multipart/form-data，可带 image 图片附件与 water 水印）
  *
  * 身份模型（与 X 岛官方一致）：
@@ -227,27 +227,6 @@ async function handleGet(url: URL): Promise<Response> {
     case 'tracked': {
       const tracked = await dbApi.getXdnmbTrackedIds()
       return Response.json({ ok: true, ...tracked }, { headers: PRIVATE_HEADERS })
-    }
-    case 'index_search': {
-      // 本地索引搜索：rid=回帖号反查父串；q=关键词全文搜索
-      // 解决 >>No.xxx 直跳（X岛 API 无法从楼层号反查父串）与全论坛搜索
-      // 覆盖面比 nmb-search 广（爬虫持续索引时间线/版面所有公开串）
-      const rid = (url.searchParams.get('rid') || '').trim()
-      const q = (url.searchParams.get('q') || '').trim()
-      if (rid) {
-        if (!/^\d{1,12}$/.test(rid)) return jsonError('非法的楼层 ID。')
-        const hit = await dbApi.findXdnmbThreadByPostId(Number(rid))
-        return Response.json({ ok: true, rid: Number(rid), hit }, { headers: PRIVATE_HEADERS })
-      }
-      if (!q) return jsonError('请输入搜索关键词。')
-      if (q.length > 100) return jsonError('关键词过长。')
-      const hits = await dbApi.searchXdnmbIndex(q, 50)
-      return Response.json({ ok: true, query: q, hits }, { headers: SHORT_CACHE_HEADERS })
-    }
-    case 'index_stats': {
-      // 本地索引覆盖量统计（前端显示"已索引 N 串 / M 楼"）
-      const stats = await dbApi.getXdnmbIndexStats()
-      return Response.json({ ok: true, ...stats }, { headers: SHORT_CACHE_HEADERS })
     }
     default:
       return jsonError('未知的 X 岛动作。', 404)
@@ -510,48 +489,6 @@ async function handlePost(request: Request): Promise<Response> {
     case 'myposts_del':
       await dbApi.delXdnmbMyPost(Number(body.id))
       return Response.json({ ok: true }, { headers: PRIVATE_HEADERS })
-    case 'index_crawl': {
-      // 手动触发一次爬虫周期（cron 之外的管理员即时填充入口）
-      const { crawlXdnmbIndex } = await import('../lib/xdnmb-crawler.js')
-      const r = await crawlXdnmbIndex()
-      return Response.json({ ok: true, result: r }, { headers: PRIVATE_HEADERS })
-    }
-    case 'index_seed': {
-      // 手动爬取指定串写入索引：body.tids=[...] 或 body.favs=true 爬取所有收藏
-      // body.deep=true 深度索引（逐页爬取长串中段楼层，每批 maxPages 页，返回 nextPage 续爬）
-      // 收藏夹常含用户最关心的串，对即时验证 >>No.xxx 直跳尤其有用
-      // 单次最多 20 个串（防 Worker 超时；多余的下次再调）
-      const { crawlThread } = await import('../lib/xdnmb-crawler.js')
-      const { userhash } = await dbApi.getXdnmbSettings()
-      let tids: number[] = []
-      if (Array.isArray(body.tids)) {
-        tids = body.tids.map((t) => Number(t)).filter((t) => Number.isFinite(t) && t > 0)
-      } else if (body.favs) {
-        const favs = await dbApi.listXdnmbFavs()
-        tids = favs.map((f) => f.id)
-      } else if (body.tid) {
-        tids = [Number(body.tid)]
-      }
-      const batch = tids.slice(0, 20)
-      const deep = !!body.deep
-      const startPage = body.startPage ? Number(body.startPage) : undefined
-      const maxPages = body.maxPages ? Number(body.maxPages) : undefined
-      const results: Array<{ tid: number; title: string; posts: number; nextPage?: number | null; error?: string }> = []
-      for (const tid of batch) {
-        const r = await crawlThread(tid, userhash, { deep, startPage, maxPages })
-        results.push({
-          tid: r.tid,
-          title: r.title,
-          posts: r.posts,
-          ...(r.nextPage !== undefined ? { nextPage: r.nextPage } : {}),
-          ...(r.error ? { error: r.error } : {}),
-        })
-      }
-      return Response.json(
-        { ok: true, seeded: results.length, total: tids.length, results, remaining: Math.max(0, tids.length - batch.length) },
-        { headers: PRIVATE_HEADERS },
-      )
-    }
     default:
       return jsonError('未知的 X 岛动作。', 404)
   }
@@ -565,6 +502,9 @@ export const Route = createFileRoute('/api/xdnmb')({
         try {
           return await handleGet(url)
         } catch (e) {
+          if (dbApi.isDbUnavailableError(e)) {
+            return jsonError('数据库暂时不可用，X 岛设置与索引功能已暂停，稍后会自动恢复。', 503)
+          }
           return jsonError(e instanceof Error ? e.message : 'X 岛工具内部错误。', 500)
         }
       },
@@ -572,6 +512,9 @@ export const Route = createFileRoute('/api/xdnmb')({
         try {
           return await handlePost(request)
         } catch (e) {
+          if (dbApi.isDbUnavailableError(e)) {
+            return jsonError('数据库暂时不可用，X 岛设置与索引功能已暂停，稍后会自动恢复。', 503)
+          }
           return jsonError(e instanceof Error ? e.message : 'X 岛工具内部错误。', 500)
         }
       },

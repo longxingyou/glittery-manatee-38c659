@@ -5,6 +5,7 @@ import { z } from 'zod'
 import * as dbApi from '../../db/index.js'
 import { comments } from '../../db/schema.js'
 import { renderMarkdown } from '../lib/markdown.js'
+import { LESSONS } from '../lib/lessons.js'
 import { getEnv, getPublicOrigin, runInBackground } from '../lib/server-env.js'
 import {
   TG_CHUNK_BYTES,
@@ -71,6 +72,10 @@ function bytesToBase64(bytes: Uint8Array): string {
 // 并在后台（ctx.waitUntil）刷新；仅冷启动无任何缓存时才同步等待（给 20s 预算）。
 const RSS_TTL = 10 * 60_000
 const RSS_COLD_DB_TIMEOUT = 20_000
+// sitemap 与 RSS 同款 SWR：抓取器高频访问时不再每次都查 Neon
+const SITEMAP_TTL = 10 * 60_000
+const sitemapCache = new Map<string, { xml: string; at: number; degraded: boolean }>()
+const sitemapInflight = new Map<string, Promise<string>>()
 const RSS_LANG_TAGS: Record<PostLanguage, string> = { zh: 'zh-CN', en: 'en', ru: 'ru' }
 const RSS_LANG_HREFLANG: Record<PostLanguage, string> = { zh: 'zh-CN', en: 'en', ru: 'ru' }
 
@@ -193,15 +198,25 @@ export async function handleRss(request: Request): Promise<Response> {
 }
 
 // GET /sitemap.xml：静态 + DB 已发布文章、归档页与分类页
-// 抓取器在冷启动 DB 超时时仍应拿到可用站点地图：文章查询失败则只输出固定页面
-export async function handleSitemap(request: Request): Promise<Response> {
+// 与 RSS 同款 SWR：抓取器高频访问时直接返回旧 sitemap，后台刷新 Neon 数据。
+async function buildSitemap(request: Request): Promise<{ xml: string; degraded: boolean }> {
   const origin = getPublicOrigin(request)
-  const posts = await dbApi.listPublishedPosts().catch(() => [])
+  const { posts, dbOk } = await dbApi
+    .listPublishedPostsDetailed(10_000)
+    .catch(() => ({ posts: [], dbOk: false }))
   const today = new Date().toISOString().slice(0, 10)
 
   const staticEntries = [
     `<url><loc>${xmlEscape(origin)}/</loc><changefreq>daily</changefreq><priority>1.0</priority><lastmod>${today}</lastmod></url>`,
     `<url><loc>${xmlEscape(origin)}/archive</loc><changefreq>weekly</changefreq><priority>0.6</priority></url>`,
+    `<url><loc>${xmlEscape(origin)}/periodic-table</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>`,
+    // 化学命名法专题：首页 + 11 篇正文 + 交互实验室
+    `<url><loc>${xmlEscape(origin)}/chem-nomenclature</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>`,
+    ...LESSONS.filter((l) => l.book === 'chem-nom').map((l) => {
+      const loc = `${xmlEscape(origin)}/chem-nomenclature/${xmlEscape(l.id.replace(/^cn-/, ''))}`
+      return `<url><loc>${loc}</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>`
+    }),
+    `<url><loc>${xmlEscape(origin)}/chem-lab</loc><changefreq>monthly</changefreq><priority>0.5</priority></url>`,
   ]
 
   const categories = new Set<string>()
@@ -219,14 +234,53 @@ export async function handleSitemap(request: Request): Promise<Response> {
     )
 
   const body = `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${[...staticEntries, ...postEntries, ...categoryEntries].join('')}</urlset>`
-  return new Response(body, {
+  return { xml: body, degraded: !dbOk }
+}
+
+/** 重建（含并发去重）；DB 降级且已有完好旧 sitemap 时保留旧版 */
+function refreshSitemap(request: Request): Promise<string> {
+  const key = 'sitemap'
+  const running = sitemapInflight.get(key)
+  if (running) return running
+  const task = (async () => {
+    const { xml, degraded } = await buildSitemap(request)
+    const prev = sitemapCache.get(key)
+    if (degraded && prev && !prev.degraded) return prev.xml
+    sitemapCache.set(key, { xml, at: Date.now(), degraded })
+    return xml
+  })().finally(() => sitemapInflight.delete(key))
+  sitemapInflight.set(key, task)
+  return task
+}
+
+function sitemapResponse(xml: string): Response {
+  return new Response(xml, {
     status: 200,
     headers: {
       'Content-Type': 'application/xml; charset=utf-8',
-      'Cache-Control': 'public, max-age=300, s-maxage=600, stale-while-revalidate=1800',
+      'Cache-Control': 'public, max-age=300, s-maxage=600, stale-while-revalidate=1800, stale-if-error=86400',
       'X-Content-Type-Options': 'nosniff',
     },
   })
+}
+
+export async function handleSitemap(request: Request): Promise<Response> {
+  const cached = sitemapCache.get('sitemap')
+  if (cached) {
+    if (cached.degraded || Date.now() - cached.at >= SITEMAP_TTL) {
+      runInBackground(refreshSitemap(request))
+    }
+    return sitemapResponse(cached.xml)
+  }
+  try {
+    return sitemapResponse(await refreshSitemap(request))
+  } catch (err) {
+    console.error('[sitemap] build failed:', err)
+    return new Response('Sitemap temporarily unavailable, please retry later.', {
+      status: 503,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
+    })
+  }
 }
 
 // 附件下载门禁：登录 + 可选密码令牌。返回附件行或直接可返回的错误 Response。
@@ -1086,6 +1140,14 @@ const COMMENTS_LIST_CACHE = { 'Cache-Control': 'private, max-age=0, stale-while-
 
 const PRIVATE_NO_STORE = { 'Cache-Control': 'private, no-store, must-revalidate' }
 
+/** 数据库不可达时的统一响应：503 + 可读提示，避免前端把它当成普通 500 报错 */
+function dbUnavailableResponse(): Response {
+  return Response.json(
+    { error: '数据库暂时不可用，评论与登录等功能已暂停，稍后会自动恢复。', code: 'DB_UNAVAILABLE' },
+    { status: 503, headers: PRIVATE_NO_STORE },
+  )
+}
+
 // ── 评论两级缓存（绕过 CF→Neon 高延迟）──
 // L1 进程内存 60s（同 isolate，零 KV 成本，挡住文章页连续挂载/重渲染的重复拉取）
 // L2 KV 1h（跨 colo；日限额熔断器保护，超额后自动退化为 L1 → DB）
@@ -1588,36 +1650,46 @@ export const Route = createFileRoute('/api/comments')({
       GET: async ({ request }) => {
         const url = new URL(request.url)
         const action = url.searchParams.get('action')
-        if (action === 'file') return handleFileGet(request, url)
-        if (action === 'file-urls') return handleFileUrlsGet(url)
-        if (action === 'feedbackFile') return handleFeedbackFileGet(url)
-        if (action === 'adminStatus') return handleAdminStatusGet()
-        if (action === 'tg-probe') return handleTgProbeGet(request, url)
-        if (action === 'tg-selftest') return handleTgSelftestGet()
-        if (action === 'mt-status') return handleMtStatusGet()
-        if (action === 'mt-creds') return handleMtCredsGet()
-        if (action === 'mt-selftest') return handleMtSelftestGet()
-        if (action === 'rss') return handleRss(request)
-        return fileRouterCommentsGet(request)
+        try {
+          if (action === 'file') return await handleFileGet(request, url)
+          if (action === 'file-urls') return await handleFileUrlsGet(url)
+          if (action === 'feedbackFile') return await handleFeedbackFileGet(url)
+          if (action === 'adminStatus') return await handleAdminStatusGet()
+          if (action === 'tg-probe') return await handleTgProbeGet(request, url)
+          if (action === 'tg-selftest') return await handleTgSelftestGet()
+          if (action === 'mt-status') return await handleMtStatusGet()
+          if (action === 'mt-creds') return await handleMtCredsGet()
+          if (action === 'mt-selftest') return await handleMtSelftestGet()
+          if (action === 'rss') return await handleRss(request)
+          return await fileRouterCommentsGet(request)
+        } catch (e) {
+          if (dbApi.isDbUnavailableError(e)) return dbUnavailableResponse()
+          throw e
+        }
       },
       POST: async ({ request }) => {
         const url = new URL(request.url)
         const action = url.searchParams.get('action')
-        if (action === 'token') return handleTokenPost(request, url)
-        if (action === 'record-download') return handleRecordDownloadPost(url)
-        if (action === 'convert-poll') return handleConvertPollPost(request)
-        if (action === 'convert-done') return handleConvertDonePost(request)
-        if (action === 'upload') return handleUploadPost(request)
-        if (action === 'feedbackUpload') return handleFeedbackUploadPost(request)
-        if (action === 'mp-start') return handleMpStartPost(request)
-        if (action === 'mp-part') return handleMpPartPost(request)
-        if (action === 'mp-complete') return handleMpCompletePost(request)
-        if (action === 'mp-abort') return handleMpAbortPost(request)
-        if (action === 'mt-save-session') return handleMtSaveSessionPost(request)
-        if (action === 'mt-save-chat') return handleMtSaveChatPost(request)
-        if (action === 'mt-clear') return handleMtClearPost()
-        if (action === 'mt-complete') return handleMtCompletePost(request)
-        return fileRouterCommentsPost(request)
+        try {
+          if (action === 'token') return await handleTokenPost(request, url)
+          if (action === 'record-download') return await handleRecordDownloadPost(url)
+          if (action === 'convert-poll') return await handleConvertPollPost(request)
+          if (action === 'convert-done') return await handleConvertDonePost(request)
+          if (action === 'upload') return await handleUploadPost(request)
+          if (action === 'feedbackUpload') return await handleFeedbackUploadPost(request)
+          if (action === 'mp-start') return await handleMpStartPost(request)
+          if (action === 'mp-part') return await handleMpPartPost(request)
+          if (action === 'mp-complete') return await handleMpCompletePost(request)
+          if (action === 'mp-abort') return await handleMpAbortPost(request)
+          if (action === 'mt-save-session') return await handleMtSaveSessionPost(request)
+          if (action === 'mt-save-chat') return await handleMtSaveChatPost(request)
+          if (action === 'mt-clear') return await handleMtClearPost()
+          if (action === 'mt-complete') return await handleMtCompletePost(request)
+          return await fileRouterCommentsPost(request)
+        } catch (e) {
+          if (dbApi.isDbUnavailableError(e)) return dbUnavailableResponse()
+          throw e
+        }
       },
       PATCH: async ({ request }) => handleCommentPatch(request),
       DELETE: async ({ request }) => handleCommentDelete(request, new URL(request.url)),

@@ -301,11 +301,11 @@ export const Route = createRootRoute({
 
     const [settingsResult, categoriesResult] = isPeriodicTable
       ? [
-          { public: { siteTitle: DEFAULT_SITE_TITLE, siteDescription: DEFAULT_SITE_DESCRIPTION, customCss: '' }, isAdmin: false as const, adminStatus: null },
+          { public: { siteTitle: DEFAULT_SITE_TITLE, siteDescription: DEFAULT_SITE_DESCRIPTION, customCss: '' }, isAdmin: false as const, adminStatus: null, dbDegraded: false },
           staticLabels,
         ]
       : await Promise.all([
-          publicServerFns.settingsFn().catch(() => ({ public: { siteTitle: DEFAULT_SITE_TITLE, siteDescription: DEFAULT_SITE_DESCRIPTION, customCss: '' }, isAdmin: false as const, adminStatus: null })),
+          publicServerFns.settingsFn().catch(() => ({ public: { siteTitle: DEFAULT_SITE_TITLE, siteDescription: DEFAULT_SITE_DESCRIPTION, customCss: '' }, isAdmin: false as const, adminStatus: null, dbDegraded: true })),
           publicServerFns.allCategoriesFn().catch(() => staticLabels),
         ])
     return {
@@ -314,6 +314,8 @@ export const Route = createRootRoute({
       // SSR 已知的管理员状态：admin 端组件可跳过客户端二次鉴权往返（省 1-3s 冷启动）
       adminStatus: settingsResult.adminStatus ?? null,
       categories: categoriesResult,
+      // 数据库降级标记：Neon 额度耗尽/不可达时为 true，页面顶部显示提示
+      dbDegraded: settingsResult.dbDegraded === true,
     }
   },
   component: RootComponent,
@@ -321,6 +323,34 @@ export const Route = createRootRoute({
   notFoundComponent: NotFoundPage,
   errorComponent: ErrorPage,
 })
+
+/** 数据库降级提示：Neon 额度耗尽/不可达时固定在底部，避免让访客误判为账号问题 */
+function DbDegradedBanner() {
+  const t = useT()
+  return (
+    <div
+      role="status"
+      style={{
+        position: 'fixed',
+        bottom: 16,
+        left: '50%',
+        transform: 'translateX(-50%)',
+        zIndex: 9998,
+        maxWidth: 'min(92vw, 560px)',
+        padding: '10px 14px',
+        borderRadius: 8,
+        border: '1px solid var(--border)',
+        background: 'var(--panel)',
+        color: 'var(--fg)',
+        fontSize: 13,
+        lineHeight: 1.6,
+        boxShadow: '0 6px 24px rgba(0,0,0,.35)',
+      }}
+    >
+      {t('db.degraded')}
+    </div>
+  )
+}
 
 function NavProgressBar({ active }: { active: boolean }) {
   // 顶部细条进度：active 时从左滑入并循环动画，不 active 时淡出
@@ -355,7 +385,7 @@ function NavProgressBar({ active }: { active: boolean }) {
 }
 
 function RootComponent() {
-  const { settings, categories } = Route.useLoaderData()
+  const { settings, categories, dbDegraded } = Route.useLoaderData()
   const loc = useLocation()
   const inAdmin = loc.pathname.startsWith('/admin') || loc.pathname === '/mt-setup'
   // 导航进度条：isLoading 比 status==='pending' 更可靠（pending 状态在某些边缘场景下不会复位）
@@ -454,6 +484,7 @@ function RootComponent() {
         <Outlet />
       </SiteShell>
       <PickupPreviewHost />
+      {dbDegraded ? <DbDegradedBanner /> : null}
     </>
   )
 }

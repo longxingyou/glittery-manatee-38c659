@@ -97,6 +97,18 @@ export interface ServerEnv {
    * 由 wrangler.jsonc 的 ratelimits 绑定注入，零额外网络跳数。
    */
   COMMENT_WRITE_LIMITER?: RateLimitBinding
+  /** 小游戏「什么打败什么」的判定限流（每 IP 每分钟 N 次） */
+  BEATS_JUDGE_LIMITER?: RateLimitBinding
+  /** 裁判协议兜底：openai | gemini | anthropic（后台配置优先于 env） */
+  BEATS_LLM_PROVIDER?: string
+  /** 小游戏裁判的模型 API key（OpenAI 兼容端点）；缺失时 /api/beats 降级为本地规则 */
+  BEATS_LLM_API_KEY?: string
+  /** 裁判端点，默认 https://api.deepseek.com/v1 */
+  BEATS_LLM_BASE_URL?: string
+  /** 裁判模型，默认 deepseek-chat */
+  BEATS_LLM_MODEL?: string
+  /** Cloudflare 静态资源 binding（用于给后台学习资料做鉴权下载） */
+  ASSETS?: { fetch(input: RequestInfo): Promise<Response> }
 }
 
 /** Cloudflare Workers KV 命名空间的最小类型（避免依赖 @cloudflare/workers-types 全局） */

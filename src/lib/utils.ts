@@ -33,6 +33,15 @@ export type PostData = {
   downloadable: boolean
   /** 文章署名；空值回落到 DEFAULT_POST_AUTHOR */
   author: string
+  /** 显式合集名（可选）；空 = 不属于任何合集。系列页按 slugify(series) 聚合。 */
+  series: string | null
+  /** 合集内顺序：数字越小越靠前；0/缺失时按日期排序 */
+  seriesOrder: number
+  /**
+   * 文内指向其他文章的 slug 列表（由搜索索引/构建期解析，供“引用/被引用”使用）。
+   * 普通列表查询可以不填；缺失时由 post-links 在需要时扫描 content 兜底。
+   */
+  links?: string[]
 }
 
 /** 列表折叠时的语言优先级：当前语言 → 英语 → 任一 */
@@ -122,10 +131,20 @@ export type SiteSettings = {
   customCss: string
 }
 
+export type BeatsLlmProvider = 'openai' | 'gemini' | 'anthropic'
+
 export type AdminSettings = SiteSettings & {
   adminEmails: string
   /** 违禁词表（逗号或换行分隔），叠加内置基础词表生效 */
   bannedWords: string
+  /** 小游戏「什么打败什么」的裁判协议：OpenAI 兼容 / Gemini / Anthropic */
+  beatsProvider: BeatsLlmProvider
+  /** 裁判端点（留空按协议取默认值） */
+  beatsBaseUrl: string
+  /** 裁判模型（留空按协议取默认值） */
+  beatsModel: string
+  /** 裁判 API key（仅管理员可见；留空则游戏降级为本地规则） */
+  beatsApiKey: string
 }
 
 export type AdminStatus = {
@@ -193,6 +212,12 @@ export function slugify(input: string) {
     .replace(/[^\w\u4e00-\u9fa5-]+/g, '_')
     .replace(/^_+|_+$/g, '')
     .slice(0, 160)
+}
+
+/** 合集名 → 路由 slug；空名返回 null */
+export function seriesSlug(name: string | null | undefined): string | null {
+  const value = (name || '').trim()
+  return value ? slugify(value) : null
 }
 
 /** 附件下载/解锁 URL（全部复用 /api/comments 路由以避免新建文件） */

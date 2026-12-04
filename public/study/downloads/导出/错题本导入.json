@@ -1,0 +1,842 @@
+[
+ {
+  "uid": "cet4-2026-06-3:reading1:46",
+  "exam": "cet4",
+  "paper": "cet4-2026-06-3",
+  "section": "reading1",
+  "q_no": 46,
+  "stem": "What does the passage tell us about physical disgust?",
+  "options": [
+   {
+    "key": "A",
+    "text": "It is an emotion as contrasted with thoughts."
+   },
+   {
+    "key": "B",
+    "text": "It is a concept beyond children's understanding."
+   },
+   {
+    "key": "C",
+    "text": "It is a mechanism to keep us from being harmed."
+   },
+   {
+    "key": "D",
+    "text": "It is an experience gained from any form of danger."
+   }
+  ],
+  "answer": "C",
+  "analysis": "【答案】C （细节题）\n【判型】What does the passage tell us about physical disgust?是在问文章对physical disgust的客观说明，不涉及推理、态度或主旨。\n【拆句】What does the passage tell us about physical disgust?是主谓宾结构的特殊疑问句，主语the passage，谓语tell，间接宾语us，直接宾语由what充当，about physical disgust限定话题范围，无否定、比较等陷阱。\n【定位】One type of disgust is called physical disgust, which protects us from eating or touching things that could be dangerous for us, such as raw meat or insects.\n厌恶感的一种类型被称为生理厌恶，它保护我们不去吃或触碰可能对我们有危险的东西，比如生肉或昆虫。\n【选项】A)\n偷换概念\nIt is an emotion as contrasted with thoughts.在原文Disgust is a universal human emotion.基础上添加了未出现的\"as contrasted with thoughts\"，把客观陈述偷换成对立关系。\nB)\n与原文相反\nIt is a concept beyond children's understanding.截取了do not achieve an understanding of the concept until they are around four years old中的否定，却忽略\"until around four\"，将\"暂时未理解\"反转为\"永远无法理解\"。\nC)\n✓ 正确\nphysical disgust, which protects us from eating or touching things that could be dangerous for us ↔It is a mechanism to keep us from being harmed.\nIt is a mechanism to keep us from being harmed.与protects us from eating or touching things that could be dangerous for us形成语法层面的同义改写，是最佳选项。\nD)\n偷换概念\nIt is an experience gained from any form of danger.将定位句中的\"protects us from eating or touching things that could be dangerous\"改为\"experience gained from danger\"，把防御机制篡改为经验来源，且any form of danger绝对化。"
+ },
+ {
+  "uid": "cet4-2026-06-1:reading1:46",
+  "exam": "cet4",
+  "paper": "cet4-2026-06-1",
+  "section": "reading1",
+  "q_no": 46,
+  "stem": "What is the classic grocery store dilemma?",
+  "options": [
+   {
+    "key": "A",
+    "text": "Whether or not one should eat organic food."
+   },
+   {
+    "key": "B",
+    "text": "Whether or not one can stretch their wallet far."
+   },
+   {
+    "key": "C",
+    "text": "Organic food costs more but it certainly tastes better."
+   },
+   {
+    "key": "D",
+    "text": "One wants the best food but their budget is limited."
+   }
+  ],
+  "answer": "D",
+  "analysis": "【答案】D （细节题）\n【判型】What is the classic grocery store dilemma? 没有 infer/suggest/imply 等推断标记，而是直接询问文中某一表述指什么。\n【拆句】What is the classic grocery store dilemma? 是一个简单的主系表疑问句，主干为 What is the dilemma，无否定、比较或从句陷阱。\n【定位】On the one hand, your family dinner table deserves only the best. On the other hand, your wallet can only stretch so far.\n一方面，你家餐桌上的人只配吃最好的；另一方面，你的钱包只能撑到这么多。\n【选项】A)\n偷换概念\nA 项说'是否应该吃有机食品'，这是文章讨论的大话题，而非 the classic grocery store dilemma 所指的具体两难处境。\nB)\n以偏概全\nB 项只提到'钱包能撑多远'，把原文预算受限的一面单独拿出来，却丢掉了'想要最好的食物'这一面，不能完整解释 dilemma。\nC)\n无中生有\nC 项说有机食品'当然更好吃'，但原文 P1 只提到' deserves only the best'，并未说明best 指味道，更无 certainly tastes better 的依据。\nD)\n✓ 正确\nyour family dinner table deserves only the best ↔One wants the best food\nyour wallet can only stretch so far ↔their budget is limited\nD 项把 On the one hand ... On the other hand ... 的两侧都概括进去，既提到'想要最好的食物'，也提到'预算有限'。"
+ },
+ {
+  "uid": "cet4-2026-06-2:reading1:46",
+  "exam": "cet4",
+  "paper": "cet4-2026-06-2",
+  "section": "reading1",
+  "q_no": 46,
+  "stem": "What do we learn from the passage about people who suffer from the so-called Impostor Phenomenon?",
+  "options": [
+   {
+    "key": "A",
+    "text": "They systematically underestimate their chances of success."
+   },
+   {
+    "key": "B",
+    "text": "They tend to attribute their achievements to good fortune."
+   },
+   {
+    "key": "C",
+    "text": "They seem to live in constant fear of being deceived."
+   },
+   {
+    "key": "D",
+    "text": "They generally rely on luck and chance for success."
+   }
+  ],
+  "answer": "B",
+  "analysis": "【答案】B （细节题）\n【判型】What do we learn from the passage about people who suffer from the so-called Impostor Phenomenon? 是问'关于某类人我们能了解到什么'，答案应在文中找对该类人的直接描述。\n【拆句】What do we learn from the passage about people who suffer from the so-called Impostor Phenomenon? 是主谓宾结构的特殊疑问句；主干为 What do we learn，about 短语限定讨论对象，who 定语从句修饰 people，整体无否定、比较等陷阱。\n【定位】They think that any success is due to external circumstances or just luck and chance.\n他们认为任何成功都归因于外部环境，或者仅仅是运气和机遇。\n【选项】A)\n偷换概念\n选项说 systematically underestimate their chances of success，但原文是systematically underestimate themselves and their own performance，低估的对象从'自己和自身表现'被偷换为'成功几率'，语义不一致。\nB)\n✓ 正确\nany success is due to external circumstances or just luck and chance ↔ tend to attribute their achievements to good fortune\ntend to attribute their achievements to good fortune 准确对应 any success is due to... luck and chance，只是把'成功归因于运气'换了说法。\nC)\n偷换概念\n选项 live in constant fear of being deceived 利用了原文 live in constant fear 和deception 两个词，但原文是害怕'自己的欺骗被揭穿'，不是害怕'被别人欺骗'。\nD)\n过度推断\n选项 generally rely on luck and chance for success 说患者'依靠'运气获得成功，但原文 any success is due to external circumstances or just luck and chance 只是说他们'认为'成功归因于运气，并非真的去依靠运气。"
+ },
+ {
+  "uid": "cet4-2026-06-3:reading1:47",
+  "exam": "cet4",
+  "paper": "cet4-2026-06-3",
+  "section": "reading1",
+  "q_no": 47,
+  "stem": "How do some researchers perceive moral disgust?",
+  "options": [
+   {
+    "key": "A",
+    "text": "It tends to appear in various forms of wrongdoing."
+   },
+   {
+    "key": "B",
+    "text": "It is just as annoying to people as physical disgust."
+   },
+   {
+    "key": "C",
+    "text": "It is a term used by common folk to describe anger."
+   },
+   {
+    "key": "D",
+    "text": "It stops people from doing anything morally wrong."
+   }
+  ],
+  "answer": "D",
+  "analysis": "【答案】D （细节题）\n【判型】How do some researchers perceive moral disgust?是在问some researchers对moral disgust的具体看法，属于文中可直接找到的事实。\n【拆句】How do some researchers perceive moral disgust?是特殊疑问句，主语some researchers，谓语perceive，宾语moral disgust；how询问方式/看法，整体结构平直。\n【定位】Some researchers maintain that there is another type of disgust, called moral disgust, that protects us from engaging in activities that can be perceived as morally wrong.\n一些研究者认为还存在另一种厌恶，称为道德厌恶，它保护我们不去做那些可能被视为道德错误的行为。\n【选项】A)\n以偏概全\nIt tends to appear in various forms of wrongdoing.把Examples of moral disgust are stealing, lying or cheating.中的举例包装成\"moral disgust本身以多种形式出现\"，混淆了\"触发它的行为\"与\"它本身\"。\nB)\n无中生有\nIt is just as annoying to people as physical disgust.使用just as...as结构，但原文从未比较两种厌恶的annoying程度，也未评价其是否annoying。\nC)\n张冠李戴\nIt is a term used by common folk to describe anger.源于Some say that when we refer to disgust in relation to moral issues, we are using disgust as a metaphor(隐喻), and what we are feeling is in reality anger.，但该观点是some academics而非some researchers，且common folk缩小了原句we的范围。\nD)\n✓ 正确\nprotects us from engaging in activities that can be perceived as morally wrong ↔ It stops people from doing anything morally wrong.\nIt stops people from doing anything morally wrong.与protects us from engaging in activities that can be perceived as morally wrong.在语义场和语法结构上均对应，是正确项。"
+ },
+ {
+  "uid": "cet4-2026-06-1:reading1:47",
+  "exam": "cet4",
+  "paper": "cet4-2026-06-1",
+  "section": "reading1",
+  "q_no": 47,
+  "stem": "What do we learn about organic food from science?",
+  "options": [
+   {
+    "key": "A",
+    "text": "Whether it is any better remains uncertain."
+   },
+   {
+    "key": "B",
+    "text": "Whether it is healthier is under consideration."
+   },
+   {
+    "key": "C",
+    "text": "Whether it is more nutritious than conventional food is arguable."
+   },
+   {
+    "key": "D",
+    "text": "Whether it is going to replace conventional food is still unclear."
+   }
+  ],
+  "answer": "A",
+  "analysis": "【答案】A （推断题）\n【判型】What do we learn about organic food from science? 用 learn 提问，表面像细节，实则要求把科学观点概括后推出。\n【拆句】What do we learn about organic food from science? 主干为 What do we learn about A from B，about 引出对象，from 引出信息来源，无复杂从句。\n【定位】Science won't give a clear-cut answer to the question of whether organic food is 'better'.\n科学不会对'有机食品是否更好'这个问题给出一个明确的答案。\n【选项】A)\n✓ 正确\nScience won't give a clear-cut answer ↔Whether it is any better remains uncertain.\nwhether organic food is 'better'] ↔Whether it is any better\nA 项 'Whether it is any better remains uncertain' 准确概括了 Science won't give a clear-cut answer to the question of whether organic food is 'better'. 的核心含义。\nB)\n偷换概念\nB 项说'是否更健康仍在考虑中'，但原文说的是科学没有 clear-cut answer，而不是该问题'正在考虑'。\nC)\n与原文相反\nC 项说'是否更有营养还可争论'，但 Organic and conventionally grown food are equally nutritious. 已明确给出结论：两者营养相同，不存在可争论空间。\nD)\n无中生有\nD 项说'是否会取代传统食品仍不清楚'，但全文没有讨论 organic food 取代conventional food 的问题，属于无中生有。"
+ },
+ {
+  "uid": "cet4-2026-06-2:reading1:47",
+  "exam": "cet4",
+  "paper": "cet4-2026-06-2",
+  "section": "reading1",
+  "q_no": 47,
+  "stem": "What do people with a healthy amount of reflection and self-doubt tend to do?",
+  "options": [
+   {
+    "key": "A",
+    "text": "Credit all their successes to hard work."
+   },
+   {
+    "key": "B",
+    "text": "Strive hard to perfect their skills."
+   },
+   {
+    "key": "C",
+    "text": "Refrain from acting on impulse."
+   },
+   {
+    "key": "D",
+    "text": "Deliver a better performance."
+   }
+  ],
+  "answer": "C",
+  "analysis": "【答案】C （细节题）\n【判型】What do people with a healthy amount of reflection and self-doubt tend to do? 询问具备某特征的人群 tend to do 什么，属于对文中具体行为信息的提取。\n【拆句】What do people with a healthy amount of reflection and self-doubt tend to do? 中with 短语作后置定语修饰 people，tend to do 询问习惯性结果，句子平直，无复杂从句。\n【定位】A healthy amount of reflection and self-doubt can protect a person from acting impulsively.\n适度的反思和自我怀疑能够防止一个人冲动行事。\n【选项】A)\n张冠李戴\n选项 Credit all their successes to hard work 说健康反思者把所有成功归功于努力，但原文 there are people who are permanently plagued by... self-doubt 之后说的是 IP患者不把成功归因于自身 skill or hard work，并未说健康反思者就会归因于努力。\nB)\n无中生有\n选项 Strive hard to perfect their skills 在原文关于健康反思者的描述中没有对应信息，属于凭空添加。\nC)\n✓ 正确\nprotect a person from acting impulsively ↔Refrain from acting on impulse\nRefrain from acting on impulse 与 protect a person from acting impulsively 语义等值，只是从'被保护不冲动'转换为'主动克制不冲动'。\nD)\n答非所问\n选项 Deliver a better performance 暗示健康反思者会表现更好，但原文 despite delivering a good performance 是修饰 IP 患者的，与健康反思者无比较关系。"
+ },
+ {
+  "uid": "cet4-2026-06-3:reading1:48",
+  "exam": "cet4",
+  "paper": "cet4-2026-06-3",
+  "section": "reading1",
+  "q_no": 48,
+  "stem": "Why does moral disgust appear quite late in children's development?",
+  "options": [
+   {
+    "key": "A",
+    "text": "It needs to be learnt through social interactions."
+   },
+   {
+    "key": "B",
+    "text": "They have little control over its learning process."
+   },
+   {
+    "key": "C",
+    "text": "It is too complex for them to acquire."
+   },
+   {
+    "key": "D",
+    "text": "Their parents seldom talk about emotions."
+   }
+  ],
+  "answer": "A",
+  "analysis": "【答案】A （推断题）\n【判型】Why does moral disgust appear quite late in children's development?不是直接引用某个事实句，而是要求从文中因果解释中推进一步。\n【拆句】Why does moral disgust appear quite late in children's development?是why引导的特殊疑问句，主语moral disgust，谓语appear，状语quite late in children's development；询问原因，需在定位句附近找因果解释。\n【定位】If moral disgust appears quite late in development, it makes sense to think that there is actually a social component to it. Children learn about emotions in many different ways.\n如果道德厌恶在成长过程中出现得相当晚，那么认为它实际上具有社会成分是合理的。儿童以多种方式学习情绪。\n【选项】A)\n✓ 正确\nsocial component to it. Children learn about emotions in many different ways ↔ It needs to be learnt through social interactions.\nIt needs to be learnt through social interactions.是原文因果链的一步推理，既未跳跃也未添加新信息。\nB)\n无中生有\nThey have little control over its learning process.引入control概念，但原文Children learn about emotions in many different ways只说学习方式多，未涉及控制程度。\nC)\n过度推断\nIt is too complex for them to acquire.用too...to结构把原文的\"late\"和\"social component\"臆断为复杂度问题，原文未出现complex或acquire difficulty。\nD)\n与原文相反\nTheir parents seldom talk about emotions.与children whose parents talk about emotions often have a better emotional understanding than children whose parents do not discuss emotions often.直接相反，原文强调父母经常谈情绪。"
+ },
+ {
+  "uid": "cet4-2026-06-1:reading1:48",
+  "exam": "cet4",
+  "paper": "cet4-2026-06-1",
+  "section": "reading1",
+  "q_no": 48,
+  "stem": "What does the passage say about organic and non-organic products as far as food safety is concerned?",
+  "options": [
+   {
+    "key": "A",
+    "text": "Their difference is the conventions used to test them."
+   },
+   {
+    "key": "B",
+    "text": "They differ in how much pesticide remains on them."
+   },
+   {
+    "key": "C",
+    "text": "One relies on pesticides whereas the other does not."
+   },
+   {
+    "key": "D",
+    "text": "There is no substantial difference between the two."
+   }
+  ],
+  "answer": "D",
+  "analysis": "【答案】D （细节题）\n【判型】What does the passage say about organic and non-organic products as far as food safety is concerned? 要求找文章对某具体问题的明确说法。\n【拆句】What does the passage say about organic and non-organic products as far as food safety is concerned? 中 as far as ... is concerned 是固定搭配，意为'就……而言'，把讨论范围限定在食品安全。\n【定位】There is also no big difference between organic and non-organic products from a food-safety perspective.\n从食品安全的角度来看，有机产品和非有机产品之间也没有很大差别。\n【选项】A)\n偷换概念\nA 项说'差异在于测试它们的惯例'，但原文 P5 没有任何关于 testing conventions 的讨论，conventional 与 conventions 被强行混淆。\nB)\n与原文相反\nB 项说'两者在农药残留量上有差异'，但 Testing shows little if any pesticide remains on conventionally grown products. 表明传统种植产品上的农药残留极少，且总体结论是没有 big difference。\nC)\n与原文相反\nC 项说'一种用农药，另一种不用'，但 Even organic growers use pesticides. 明确说明有机种植者也使用农药。\nD)\n✓ 正确\nno big difference ↔no substantial difference\nfrom a food-safety perspective ↔as far as food safety is concerned\nD 项 'There is no substantial difference between the two' 与 There is also no big difference between organic and non-organic products from a food-safety perspective. 几乎逐词对应。"
+ },
+ {
+  "uid": "cet4-2026-06-2:reading1:48",
+  "exam": "cet4",
+  "paper": "cet4-2026-06-2",
+  "section": "reading1",
+  "q_no": 48,
+  "stem": "What do Impostor Phenomenon sufferers often do according to psychologists from Martin Luther University Halle-Wittenberg?",
+  "options": [
+   {
+    "key": "A",
+    "text": "Attribute their accomplishments to others."
+   },
+   {
+    "key": "B",
+    "text": "Deny their actual measured intelligence."
+   },
+   {
+    "key": "C",
+    "text": "Claim to have confidence in their own abilities."
+   },
+   {
+    "key": "D",
+    "text": "Mark down their objectively rated performance."
+   }
+  ],
+  "answer": "D",
+  "analysis": "【答案】D （细节题）\n【判型】What do Impostor Phenomenon sufferers often do according to psychologists from Martin Luther University Halle-Wittenberg? 问的是某研究发现中患者'经常做什么'，答案应出自研究结论句。\n【拆句】What do Impostor Phenomenon sufferers often do according to psychologists from Martin Luther University Halle-Wittenberg? 主干为 What do sufferers do，according to 引出信息来源，句子结构简单，无否定比较。\n【定位】people with a tendency to exhibit the Impostor Phenomenon devalue their objectively measured performance and attribute positive results to external causes such as luck and chance, but not to their own abilities.\n有表现出冒名顶替现象倾向的人会贬低他们客观测得的表现，并把积极结果归因于运气等外部原因，而非他们自己的能力。\n【选项】A)\n偷换概念\n选项 Attribute their accomplishments to others 说患者把成就归因于'他人'，但原文attribute positive results to external causes such as luck and chance 说的是'运气等外部原因'，external causes 不等于 others。\nB)\n偷换概念\n选项 Deny their actual measured intelligence 说患者否认实际测得的智力，但原文the self-reported degree of Impostor Phenomenon is not related to actual measured intelligence or performance 只是说两者无关，并未说患者否认智力。\nC)\n与原文相反\n选项 Claim to have confidence in their own abilities 说患者声称对自己能力有信心，但原文明确说患者把成功归因于外部原因 'but not to their own abilities'，说明他们并不信任自己的能力。\nD)\n✓ 正确\ndevalue their objectively measured performance ↔ Mark down their objectively rated performance\nMark down their objectively rated performance 几乎是 devalue their objectively measured performance 的同义改写，只是换了动词和形容词。"
+ },
+ {
+  "uid": "cet4-2026-06-3:reading1:49",
+  "exam": "cet4",
+  "paper": "cet4-2026-06-3",
+  "section": "reading1",
+  "q_no": 49,
+  "stem": "What did the author and his colleagues want to examine in their experiment?",
+  "options": [
+   {
+    "key": "A",
+    "text": "What parents tell children against moral wrongdoing."
+   },
+   {
+    "key": "B",
+    "text": "What parents and children link moral wrongdoing to."
+   },
+   {
+    "key": "C",
+    "text": "How moral disgust is seen by children aged 4, 6 and 8."
+   },
+   {
+    "key": "D",
+    "text": "How disgust is discussed between parents and children."
+   }
+  ],
+  "answer": "D",
+  "analysis": "【答案】D （细节题）\n【判型】What did the author and his colleagues want to examine in their experiment?直接询问研究目的，文中有明确对应句。\n【拆句】What did the author and his colleagues want to examine in their experiment?是what引导的特殊疑问句，主语the author and his colleagues，谓语want to examine，in their experiment限定范围；did提示过去时，对应文中已完成的研究。\n【定位】However, there are no studies that have examined how parents and children talk about disgust. This is what we set up to examine in our study.\n然而，还没有研究考察过父母和孩子如何谈论厌恶。这正是我们研究要考察的问题。\n【选项】A)\n偷换概念\nWhat parents tell children against moral wrongdoing.把how parents and children talk about disgust中的talk about disgust替换为tell children against moral wrongdoing，范围收窄且改变了话题。\nB)\n答非所问\nWhat parents and children link moral wrongdoing to.对应的是they linked this type of moral wrongdoing with the emotion of anger and not disgust.，这是实验结果，不是作者想考察的问题。\nC)\n偷换概念\nHow moral disgust is seen by children aged 4, 6 and 8.把four-, six- or eight-year-old children中的年龄信息放大为研究核心，但原文研究的是父母与孩子如何谈disgust，而非儿童如何看待moral disgust。\nD)\n✓ 正确\nhow parents and children talk about disgust ↔ How disgust is discussed between parents and children.\nHow disgust is discussed between parents and children.与how parents and children talk about disgust. This is what we set up to examine in our study.逐成分对应，完全等值。"
+ },
+ {
+  "uid": "cet4-2026-06-1:reading1:49",
+  "exam": "cet4",
+  "paper": "cet4-2026-06-1",
+  "section": "reading1",
+  "q_no": 49,
+  "stem": "What does the author say about organic farming?",
+  "options": [
+   {
+    "key": "A",
+    "text": "It may be blamed for the shrinking bee populations in the world."
+   },
+   {
+    "key": "B",
+    "text": "It minimizes the use of controversial pesticides in its operations."
+   },
+   {
+    "key": "C",
+    "text": "It may impact the environment less than conventional farming."
+   },
+   {
+    "key": "D",
+    "text": "It contaminates groundwater as much as conventional farming."
+   }
+  ],
+  "answer": "C",
+  "analysis": "【答案】C （细节题）\n【判型】What does the author say about organic farming? 问的是作者对有机农业的具体看法，可在文中找到直接陈述。\n【拆句】What does the author say about organic farming? 为简单疑问句，about organic farming 限定话题范围，无否定或比较结构。\n【定位】On the whole, organic agriculture may have a smaller environmental footprint.\n总体而言，有机农业可能对环境的影响更小。\n【选项】A)\n张冠李戴\nA 项说'有机农业可能因全球蜜蜂数量减少而受指责'，但原文 Organic farmers never use neonics, the controversial pesticides that have been linked to shrinking bee populations worldwide. 说的是有机农业不用导致蜜蜂减少的农药，反而应是被肯定的。\nB)\n以偏概全\nB 项说'它在运营中最小化使用有争议的农药'，但原文只提到有机农民 'never use neonics'，并未说'最小化使用所有争议农药'，且 P5-P6 还指出有机农业使用更多天然农药。\nC)\n✓ 正确\norganic agriculture ↔organic farming\nhave a smaller environmental footprint ↔ impact the environment less than conventional farming\nC 项 'It may impact the environment less than conventional farming' 与 On the whole, organic agriculture may have a smaller environmental footprint. 语义完全对应。\nD)\n与原文相反\nD 项说'它污染地下水程度与传统农业相当'，但 the risk of groundwater contamination from organic farming is lower 明确说有机农业地下水污染风险更低。"
+ },
+ {
+  "uid": "cet4-2026-06-2:reading1:49",
+  "exam": "cet4",
+  "paper": "cet4-2026-06-2",
+  "section": "reading1",
+  "q_no": 49,
+  "stem": "What happens when a person permanently underestimates their own abilities?",
+  "options": [
+   {
+    "key": "A",
+    "text": "They will focus their attention on external factors."
+   },
+   {
+    "key": "B",
+    "text": "They will be fearful of potential consequences."
+   },
+   {
+    "key": "C",
+    "text": "They will count on good fortune for success."
+   },
+   {
+    "key": "D",
+    "text": "They will keep improving their own skills."
+   }
+  ],
+  "answer": "B",
+  "analysis": "【答案】B （细节题）\n【判型】What happens when a person permanently underestimates their own abilities? 询问某种情况下会发生什么，答案在原文的条件-结果句中。\n【拆句】What happens when a person permanently underestimates their own abilities? 中when 引导时间/条件状语从句，主句省略了 happen 的实体主语，整体为简单因果结构。\n【定位】A permanent underestimation of one's own abilities is often accompanied by the fear that this supposed intellectual deception will be exposed sooner or later and that they will pay the price for this.\n长期低估自己的能力常常伴随着一种恐惧：这种所谓的智力欺骗迟早会被揭穿，并且他们会为此付出代价。\n【选项】A)\n答非所问\n选项 focus their attention on external factors 描述的是患者对成功的外部归因，属于第 46、48 题的内容，不是长期低估能力带来的结果。\nB)\n✓ 正确\nthe fear that this supposed intellectual deception will be exposed sooner or later and that they will pay the price for this ↔be fearful of potential consequences\nbe fearful of potential consequences 把原文 '害怕欺骗被揭穿、害怕付出代价' 概括为'害怕潜在后果'，符合同义概括的替换方式。\nC)\n过度推断\n选项 count on good fortune for success 说患者'指望'好运获得成功，但原文只是说他们认为成功归因于好运，并非真的把成功寄托于好运。\nD)\n无中生有\n选项 keep improving their own skills 在文中没有对应信息，属于用常识捏造的积极结果。"
+ },
+ {
+  "uid": "cet4-2026-06-3:reading1:50",
+  "exam": "cet4",
+  "paper": "cet4-2026-06-3",
+  "section": "reading1",
+  "q_no": 50,
+  "stem": "What can we infer about moral disgust from the author and his colleagues' findings?",
+  "options": [
+   {
+    "key": "A",
+    "text": "It is a notion hardly comprehensible to children."
+   },
+   {
+    "key": "B",
+    "text": "It rarely exists in children younger than eight."
+   },
+   {
+    "key": "C",
+    "text": "It is a term most parents use when talking to children."
+   },
+   {
+    "key": "D",
+    "text": "It exists in adults with a strong sense of justice."
+   }
+  ],
+  "answer": "A",
+  "analysis": "【答案】A （推断题）\n【判型】What can we infer about moral disgust from the author and his colleagues' findings?要求从研究发现中概括出隐含结论。\n【拆句】What can we infer about moral disgust from the author and his colleagues' findings?是what引导的特殊疑问句，can infer表示推断，about moral disgust限定对象，from the author and his colleagues' findings限定推理依据；需要在结论句基础上做一步概括。\n【定位】Our findings suggest that moral disgust is either understood at a later age or is only used metaphorically, if at all, in children as old as eight years.\n我们的发现表明，道德厌恶要么在更晚的年龄才能被理解，要么即便存在，在八岁儿童中也只被隐喻式地使用。\n【选项】A)\n✓ 正确\neither understood at a later age or is only used metaphorically, if at all, in children as old as eight years\n↔It is a notion hardly comprehensible to children.\nIt is a notion hardly comprehensible to children.是结论句的一步同义转述，未过度延伸。\nB)\n偷换概念\nIt rarely exists in children younger than eight.把only used metaphorically, if at all中的使用方式篡改为存在频率，且younger than eight与原文as old as eight不一致。\nC)\n与原文相反\nIt is a term most parents use when talking to children.与do talk about disgust, but mainly about physical disgust and not so much about moral disgust.直接相反，父母并不常使用moral disgust一词。\nD)\n无中生有\nIt exists in adults with a strong sense of justice.虽然提到Some researchers suggest moral disgust exists in adults.，但\"with a strong sense of justice\"是原文没有的信息。"
+ },
+ {
+  "uid": "cet4-2026-06-1:reading1:50",
+  "exam": "cet4",
+  "paper": "cet4-2026-06-1",
+  "section": "reading1",
+  "q_no": 50,
+  "stem": "What do advocates of organic farming argue about its yields and efficiency?",
+  "options": [
+   {
+    "key": "A",
+    "text": "They would increase quickly with the emergence of new technologies."
+   },
+   {
+    "key": "B",
+    "text": "They would improve remarkably with more research and investment."
+   },
+   {
+    "key": "C",
+    "text": "They would be achieved along with enormous health benefits."
+   },
+   {
+    "key": "D",
+    "text": "They would considerably lower the cost to the environment."
+   }
+  ],
+  "answer": "B",
+  "analysis": "【答案】B （细节题）\n【判型】What do advocates of organic farming argue about its yields and efficiency? 问支持者对某具体问题的论点。\n【拆句】What do advocates of organic farming argue about its yields and efficiency? 主干为What do advocates argue about A，advocates of organic farming 是动作主体，its yields and efficiency 是讨论对象。\n【定位】On the other hand, advocates of organic farming argue yields and efficiency could be significantly improved if the food industry devoted as much research and money to organic farming as it does conventional agriculture.\n另一方面，有机农业的支持者认为，如果食品行业像投入传统农业那样把同样多的研究和资金投入到有机农业上，产量和效率可能会显著提高。\n【选项】A)\n偷换概念\nA 项说'随着新技术出现，产量和效率会快速提升'，但原文条件为 'research and money'，并非 new technologies。\nB)\n✓ 正确\ndevoted as much research and money to organic farming as it does conventional agriculture ↔ with more research and investment\nsignificantly improved ↔improve remarkably\nB 项 'They would improve remarkably with more research and investment' 准确对应 yields and efficiency could be significantly improved if ... devoted as much research and money ... 的条件与结果。\nC)\n无中生有\nC 项说'产量和效率会伴随着巨大健康收益而实现'，但原文支持者只讨论 yields and efficiency，未提及 health benefits。\nD)\n答非所问\nD 项说'它们会大幅降低环境成本'，但题干问的是 advocates 对 yields and efficiency的论点，而非环境影响。"
+ },
+ {
+  "uid": "cet4-2026-06-2:reading1:50",
+  "exam": "cet4",
+  "paper": "cet4-2026-06-2",
+  "section": "reading1",
+  "q_no": 50,
+  "stem": "What did US psychologists Pauline Clance and Suzanne Imes say about Impostor Phenomenon sufferers?",
+  "options": [
+   {
+    "key": "A",
+    "text": "They are more liable to have depression."
+   },
+   {
+    "key": "B",
+    "text": "They seldom realise their potential fully."
+   },
+   {
+    "key": "C",
+    "text": "They will develop mental illnesses."
+   },
+   {
+    "key": "D",
+    "text": "They will pay higher prices one day."
+   }
+  ],
+  "answer": "A",
+  "analysis": "【答案】A （细节题）\n【判型】What did US psychologists Pauline Clance and Suzanne Imes say about Impostor Phenomenon sufferers? 问特定人物对患者的说法，属于对文中观点句的提取。\n【拆句】What did US psychologists Pauline Clance and Suzanne Imes say about Impostor Phenomenon sufferers? 是过去时特殊疑问句，say about 后接对象，结构简单；注意did 提示事件发生在过去。\n【定位】However, people who suffer from it show a higher vulnerability to depression.\n然而，患有冒名顶替现象的人表现出更高的抑郁易感性。\n【选项】A)\n✓ 正确\npeople who suffer from it show a higher vulnerability to depression ↔ They are more liable to have depression\nThey are more liable to have depression 准确对应 people who suffer from it show a higher vulnerability to depression，把'易感性高'换成'更容易患上'。\nB)\n过度推断\n选项 They seldom realise their potential fully 说患者很少充分发挥潜力，原文只提到他们低估自己和害怕被揭穿，没有明确说他们潜力发挥不足。\nC)\n与原文相反\n选项 They will develop mental illnesses 说患者会发展成精神疾病，但原文 The Impostor Phenomenon is not defined as a mental illness 明确说它不是精神疾病。\nD)\n偷换概念\n选项 They will pay higher prices one day 把原文 they will pay the price for this 中的 the price 改成了 higher prices，添加了比较含义，改变了原意。"
+ },
+ {
+  "uid": "cet4-2025-12-1:reading1:46",
+  "exam": "cet4",
+  "paper": "cet4-2025-12-1",
+  "section": "reading1",
+  "q_no": 46,
+  "stem": "What do we learn from the passage about the timing of our behaviors?",
+  "options": [
+   {
+    "key": "A",
+    "text": "It has a considerable impact on our health."
+   },
+   {
+    "key": "B",
+    "text": "It confines us to a 24-hour day-night cycle."
+   },
+   {
+    "key": "C",
+    "text": "It requires us to follow a particular rhythm."
+   },
+   {
+    "key": "D",
+    "text": "It holds the key to all human body functions."
+   }
+  ],
+  "answer": "A",
+  "analysis": "【答案】A （细节题）\n【判型】What do we learn from the passage about ... 问的是文章就「行为时机」明说了什么，答案应能在原文直接找到对应句，不需推断。\n【拆句】题干 What do we learn from the passage about the timing of our behaviors? 是一个what 引导的特殊疑问句，主干是「我们从文中得知什么」，about 短语把范围锁定在「我们行为的时机」上。结构平铺直叙，无从句、无否定，唯一要抓的是 about 后面的话题词，它指明这道题只问「行为时机」相关的内容。\n【定位】Consequently, all human body functions also follow this daily rhythm, and the timing of behaviors like exercise or food intake can significantly influence your health.\n因此，人体的所有功能也都遵循这一日常节律，而锻炼、进食等行为的时机会显著影响你的健康。\n【选项】A)\n✓ 正确\ncan significantly influence your health ↔It has a considerable impact on our health\n预判「行为时机大大影响健康」与 It has a considerable impact on our health 完全吻合，故锁定该项。\nB)\n偷换概念\n原文是「昼夜周期导致行为有节律」，It confines us to a 24-hour day-night cycle 却说「行为时机把我们限制在 24 小时周期里」，把因当成了果，与原文 This cycle is the reason why people rest at night and are active during the day 相悖。\nC)\n张冠李戴\nIt requires us to follow a particular rhythm 说「行为时机要求我们遵循某节律」，但原文里「遵循节律」的主体是人体功能（all human body functions also follow this daily rhythm），并非由「行为时机」提出要求。\nD)\n过度推断\nIt holds the key to all human body functions 称行为时机「掌握着人体所有功能的关键」，原文只说人体功能遵循节律、行为时机影响健康，从未说时机决定一切功能，all与 holds the key 属夸大。"
+ },
+ {
+  "uid": "cet4-2025-12-3:reading1:46",
+  "exam": "cet4",
+  "paper": "cet4-2025-12-3",
+  "section": "reading1",
+  "q_no": 46,
+  "stem": "What do we learn about New York's Eleven Madison Park?",
+  "options": [
+   {
+    "key": "A",
+    "text": "It is the first vegan restaurant to receive the highest Michelin rating."
+   },
+   {
+    "key": "B",
+    "text": "It is the first restaurant in the city to remove meat from its menu."
+   },
+   {
+    "key": "C",
+    "text": "It was famed throughout the U.S. for its fancy regional dishes."
+   },
+   {
+    "key": "D",
+    "text": "It was established as a three-star Michelin restaurant in 2011."
+   }
+  ],
+  "answer": "A",
+  "analysis": "【答案】A （细节题）\n【判型】What do we learn about New York's Eleven Madison Park? 问的是关于某对象的客观信息，没有 infer/imply 等推断信号，属典型细节题。\n【拆句】What do we learn about New York's Eleven Madison Park? 是一句结构平铺直叙的特殊疑问句，learn about 后跟宾语，无陷阱。\n【定位】New York's Eleven Madison Park has become the first vegan(素食主义的) restaurant to be awarded three Michelin stars.\n纽约的 Eleven Madison Park 成为首家获颁米其林三星的素食餐厅。\n【选项】A)\n✓ 正确\nthe first vegan(素食主义的) restaurant to be awarded three Michelin stars ↔ the first vegan restaurant to receive the highest Michelin rating\nIt is the first vegan restaurant to receive the highest Michelin rating. 完整覆盖了预判的三要素，首家、素食、最高评级，且无任何额外信息，与定位句一一对应。\nB)\n偷换概念\n原文说的是首家获三星的素食餐厅，the first restaurant in the city to remove meat from its menu 把首家偷换到了全市首家撤肉上，原文并无此说。\nC)\n无中生有\n原文 famed for its fancy animal-based dishes 说的是过去以荤菜闻名，famed throughout the U.S. for its fancy regional dishes 一改 animal-based 为 regional（地方菜），二加范围 throughout the U.S.（全美），都无原文支持。\nD)\n偷换概念\n原文 received its first three-star Michelin rating in 2011 说的是 2011 年首次获三星，established as a three-star Michelin restaurant in 2011 把获评偷换成建立，与原文 its nearly 25-year history 也矛盾。"
+ },
+ {
+  "uid": "cet4-2025-12-2:reading1:46",
+  "exam": "cet4",
+  "paper": "cet4-2025-12-2",
+  "section": "reading1",
+  "q_no": 46,
+  "stem": "What do we learn about advertising campaigns from the snack food companies?",
+  "options": [
+   {
+    "key": "A",
+    "text": "They convey the idea that their products are ok if consumers exercise more."
+   },
+   {
+    "key": "B",
+    "text": "They send the message that bad diets are responsible for Americans' obesity."
+   },
+   {
+    "key": "C",
+    "text": "They usually feature sports stars to emphasize the benefits of their snack foods."
+   },
+   {
+    "key": "D",
+    "text": "They claim that lack of exercise is to blame for the increasing obesity rates."
+   }
+  ],
+  "answer": "A",
+  "analysis": "【答案】A （细节题）\n【判型】What do we learn about advertising campaigns from the snack food companies? 是 What do we learn about X 句式，问的是关于 X 的已知事实，不含 infer/suggest/imply。\n【拆句】What do we learn about advertising campaigns from the snack food companies? 主干 What do we learn about X，X = advertising campaigns，后面 from the snack food companies 是介词短语修饰 campaigns，结构平铺无陷阱。\n【定位】Advertising campaigns from the snack food companies, often featuring sports stars, send the message that we can neutralize any negative effects of consuming their products simply by getting more physical exercise.\n零食公司的广告活动经常以体育明星为主角，传递的信息是：只要多做体育锻炼，就能抵消食用其产品带来的任何负面影响。\n【选项】A)\n✓ 正确\nwe can neutralize any negative effects of consuming their products simply by getting more physical exercise ↔their products are ok if consumers exercise more\n预判\"广告称多运动就能抵消坏处\"和 A 的 their products are ok if consumers exercise more 完全对得上。\nB)\n张冠李戴\nThey send the message that bad diets are responsible for Americans' obesity. 说的是广告传达\"坏饮食才是肥胖元凶\"——但这其实是 Bad diets are 这句作者引述研究的结论，与广告立场恰恰相反。\nC)\n偷换概念\nThey usually feature sports stars to emphasize the benefits of their snack foods.说请明星是为了\"强调零食本身的好处\"——但原文 often featuring sports stars 后接的逻辑是\"运动能抵消坏处\"，明星是\"运动\"的化身，不是为吹嘘零食优点。\nD)\n与原文相反\nThey claim that lack of exercise is to blame for the increasing obesity rates. 说广告主张\"缺乏锻炼导致肥胖\"——这是后文研究的反方观点 a lack of exercise is not to blame 的镜像，而且原文是 not to blame，D 偷偷把 not 去掉。"
+ },
+ {
+  "uid": "cet4-2025-12-1:reading1:47",
+  "exam": "cet4",
+  "paper": "cet4-2025-12-1",
+  "section": "reading1",
+  "q_no": 47,
+  "stem": "What does the author say about the proteins in our body?",
+  "options": [
+   {
+    "key": "A",
+    "text": "They can modify the effects of medicines in different ways."
+   },
+   {
+    "key": "B",
+    "text": "They can reduce unwanted side effects of certain medicines."
+   },
+   {
+    "key": "C",
+    "text": "Their reaction to medicines changes during the day-night cycle."
+   },
+   {
+    "key": "D",
+    "text": "Their design determines how differently they react to medicines."
+   }
+  ],
+  "answer": "C",
+  "analysis": "【答案】C （细节题）\n【判型】What does the author say about the proteins 问作者对蛋白质的明确陈述，答案落在讲蛋白质的那句话里，属客观查找而非推断。\n【拆句】题干 What does the author say about the proteins in our body? 主干是「作者关于我们体内的蛋白质说了什么」，say about 后面的 the proteins in our body 是话题。注意四个选项都是完整句子，需要逐个判断哪句和原文一致，题干本身无陷阱。\n【定位】This means that the specific proteins a drug is designed to modify can react differently to the medicine over the course of a 24-hour time period.\n这意味着，药物所要作用的那些特定蛋白质，在 24 小时的进程中对药物的反应可能各不相同。\n【选项】A)\n与原文相反\nThey can modify the effects of medicines in different ways 说「蛋白质改变药物的效果」，但原文是药物去作用（modify）蛋白质（the specific proteins a drug is designed to modify），施受关系正好相反。\nB)\n张冠李戴\nThey can reduce unwanted side effects of certain medicines 把「减少副作用」说成蛋白质的能力，可原文里减副作用的是「按特定时间服药」这一做法（taking medicines at specific times could help increase their effectiveness and reduce unwanted side effects），与蛋白质无关。\nC)\n✓ 正确\ncan react differently to the medicine over the course of a 24-hour time period ↔ Their reaction to medicines changes during the day-night cycle\n预判「蛋白质对药反应随时段变化」正是 Their reaction to medicines changes during the day-night cycle 所述，锁定该项。\nD)\n无中生有\nTheir design determines how differently they react to medicines 称「蛋白质的设计决定其反应差异」，原文从未谈蛋白质有何 design，更没说设计决定反应，纯属臆造。"
+ },
+ {
+  "uid": "cet4-2025-12-3:reading1:47",
+  "exam": "cet4",
+  "paper": "cet4-2025-12-3",
+  "section": "reading1",
+  "q_no": 47,
+  "stem": "Why did Daniel Humm decide to remove meat from the menu of his restaurant?",
+  "options": [
+   {
+    "key": "A",
+    "text": "To encourage more customers to be vegan."
+   },
+   {
+    "key": "B",
+    "text": "To contribute to a sustainable food system."
+   },
+   {
+    "key": "C",
+    "text": "To show the appeal of a plant-based menu."
+   },
+   {
+    "key": "D",
+    "text": "To strive for the three-star Michelin rating."
+   }
+  ],
+  "answer": "B",
+  "analysis": "【答案】B （细节题）\n【判型】Why did Daniel Humm decide to remove meat from the menu of his restaurant? 用Why 直接问原因，对应原文必有显性的原因表述。\n【拆句】Why did Daniel Humm decide to remove meat from the menu of his restaurant? 主干为 Why did X decide to do Y，decide to 后接动作，无修饰陷阱。\n【定位】However, last year, the restaurant's co-owner and famous chef, Daniel Humm, made the bold decision to remove meat from the menu, citing our unsustainable food system.\n然而，去年餐厅的联合所有者兼名厨 Daniel Humm 做出了大胆决定，将肉从菜单中撤下，理由是我们的食物体系不可持续。\n【选项】A)\n偷换概念\nTo encourage more customers to be vegan. 把动机应对不可持续体系偷换成鼓励顾客吃素，原文 Humm 的关注点是体系层面而非顾客饮食选择。\nB)\n✓ 正确\nciting our unsustainable food system ↔To contribute to a sustainable food system.\n四个选项中只有 To contribute to a sustainable food system. 含 sustainable 这个原文核心词根，且其表达的目的与 citing 的事实方向自洽。\nC)\n答非所问\nIf we can show the possibilities of eating plant-based food in this setting, it can open a lot of doors 是 Humm 对该决定后续效果的展望，而非他做决定的原因，时间和因果关系都被改写。\nD)\n与原文相反\n三星米其林是撤肉之后才获得的结果，To strive for the three-star Michelin rating. 把它说成做决定的目的，因果关系与原文相反。"
+ },
+ {
+  "uid": "cet4-2025-12-2:reading1:47",
+  "exam": "cet4",
+  "paper": "cet4-2025-12-2",
+  "section": "reading1",
+  "q_no": 47,
+  "stem": "What does the passage say about health education?",
+  "options": [
+   {
+    "key": "A",
+    "text": "It has shed light on teens' instinct for rebellion and autonomy."
+   },
+   {
+    "key": "B",
+    "text": "It has placed much more emphasis on cure than on prevention."
+   },
+   {
+    "key": "C",
+    "text": "It has contributed little to the campaigns against obesity."
+   },
+   {
+    "key": "D",
+    "text": "It has largely failed to turn teens away from junk food."
+   }
+  ],
+  "answer": "D",
+  "analysis": "【答案】D （细节题）\n【判型】What does the passage say about health education? 直接问\"文章关于 X 怎么说\"，要求复述事实。\n【拆句】What does the passage say about health education? 主干 What does the passage say about X，X = health education，结构无陷阱。\n【定位】Unfortunately, while health education has shown some success among young children, teens have been harder to reach.\n遗憾的是，虽然健康教育在低龄儿童中取得了一定成效，但对青少年的影响一直很难触达。\n【选项】A)\n张冠李戴\nIt has shed light on teens' instinct for rebellion and autonomy. 说健康教育\"揭示了青少年的叛逆本性\"——但 instinct for rebelliousness and autonomy 是第三段的new intervention 才用到的概念，与第二段 health education 无关。\nB)\n偷换概念\nIt has placed much more emphasis on cure than on prevention. 说健康教育\"更重治疗轻预防\"——但原文 Prevention is better than cure because obesity is so difficult to treat. 是作者对干预总体的观点，并未说健康教育\"更重治疗\"。\nC)\n以偏概全\nIt has contributed little to the campaigns against obesity. 全盘否定健康教育，但原文 health education has shown some success among young children 明确承认对儿童有成效，并非\"几乎无贡献\"。\nD)\n✓ 正确\nteens have been harder to reach ↔largely failed to turn teens away from junk food\nUnfortunately ↔largely failed\n预判\"对青少年没奏效\"与 D 的 largely failed to turn teens away from junk food 完全契合。"
+ },
+ {
+  "uid": "cet4-2025-12-1:reading1:48",
+  "exam": "cet4",
+  "paper": "cet4-2025-12-1",
+  "section": "reading1",
+  "q_no": 48,
+  "stem": "What do doctors do when prescribing medicine for people?",
+  "options": [
+   {
+    "key": "A",
+    "text": "They give little thought to the time of taking it for maximum effect."
+   },
+   {
+    "key": "B",
+    "text": "They rarely consider which medicine works better for which patient."
+   },
+   {
+    "key": "C",
+    "text": "They tell patients its possible side effects during a period of 24 hours."
+   },
+   {
+    "key": "D",
+    "text": "They tell patients to comply with the directions of drug manufacturers."
+   }
+  ],
+  "answer": "A",
+  "analysis": "【答案】A （细节题）\n【判型】What do doctors do when prescribing medicine 问医生实际做了什么，是可在原文直接核对的事实。\n【拆句】题干 What do doctors do when prescribing medicine for people? 主干「医生开药时做什么」，when prescribing 是时间状语（现在分词作状语，相当于 when they prescribe）。结构清晰，关键是抓 doctors 与 prescribing 这一动作场景。\n【定位】When doctors prescribe medicine for people, they rarely consider the best time to take it.\n医生给人们开药时，很少考虑服药的最佳时间。\n【选项】A)\n✓ 正确\nthey rarely consider the best time to take it ↔ They give little thought to the time of taking it for maximum effect\n预判「医生很少考虑最佳服药时间」与 They give little thought to the time of taking it for maximum effect 一致，锁定该项。\nB)\n偷换概念\nThey rarely consider which medicine works better for which patient 把疏忽的对象换成「哪种药对哪个病人更好」，而原文疏忽的是服药「时间」，话题被悄悄换掉。\nC)\n偷换概念\nThey tell patients its possible side effects during a period of 24 hours 说医生告知24 小时内的副作用，原文讲的是药物未被研究其昼夜差异（most drugs have not been studied for possible different effects during a 24-hour cycle），并非医生告知副作用。\nD)\n偷换概念\nThey tell patients to comply with the directions of drug manufacturers 说让病人遵从药厂说明，但原文 compliance 指病人遵从医嘱按时服药（patients are directed to take most drugs during the morning or evening primarily to ensure compliance），并未提 drug manufacturers。"
+ },
+ {
+  "uid": "cet4-2025-12-3:reading1:48",
+  "exam": "cet4",
+  "paper": "cet4-2025-12-3",
+  "section": "reading1",
+  "q_no": 48,
+  "stem": "What did Daniel Humm think of his move to a meat-free menu?",
+  "options": [
+   {
+    "key": "A",
+    "text": "It was a worthwhile effort even though he was unsure of its success."
+   },
+   {
+    "key": "B",
+    "text": "It would set a model for many more restaurants to follow."
+   },
+   {
+    "key": "C",
+    "text": "It was a mad gamble few chefs in the fine dining world would risk taking."
+   },
+   {
+    "key": "D",
+    "text": "It would prove a right step to take in today's catering business."
+   }
+  ],
+  "answer": "A",
+  "analysis": "【答案】A （细节题）\n【判型】What did Daniel Humm think of his move to a meat-free menu? 问的是 Humm 自己怎么看，原文必有他直接表态的引语。\n【拆句】What did Daniel Humm think of his move to a meat-free menu? think of 是固定搭配，意为对...的看法，主干清晰，无陷阱。\n【定位】At the time, Humm acknowledged the move was risky, admitting that \"it wasn't clear if guests would come\", but called the gamble \"a risk worth taking.\"\n当时 Humm 承认此举有风险，承认不清楚客人是否还会来，但他把这场赌博称作一次值得冒的险。\n【选项】A)\n✓ 正确\nit wasn't clear if guests would come ↔he was unsure of its success\na risk worth taking ↔a worthwhile effort\nIt was a worthwhile effort even though he was unsure of its success. 用 even though 把值得与不确定连起来，恰好对应原文 but 引出的双面态度。\nB)\n答非所问\nIt would set a model for many more restaurants to follow. 是 Humm 在 it can open a lot of doors 中说的对外效用，而非他对自己这一举动的内心评价。\nC)\n过度推断\na mad gamble few chefs in the fine dining world would risk taking 用 mad、few chefs would risk 把原文的 risky 与 a risk worth taking 夸大成几乎没人敢冒的疯狂赌博，原文 Humm 并未做此横向比较。\nD)\n偷换概念\nIt would prove a right step to take in today's catering business. 把 Humm 对自己这一步的个人评价换成对整个餐饮业的判断，且 a right step 也比 a risk worth taking多了行业普遍正确的隐含。"
+ },
+ {
+  "uid": "cet4-2025-12-2:reading1:48",
+  "exam": "cet4",
+  "paper": "cet4-2025-12-2",
+  "section": "reading1",
+  "q_no": 48,
+  "stem": "What is a major flaw in previous interventions to help reduce junk food consumption?",
+  "options": [
+   {
+    "key": "A",
+    "text": "They motivated teens to stay away from junk food only temporarily."
+   },
+   {
+    "key": "B",
+    "text": "They focused on the benefits young people would reap in the future."
+   },
+   {
+    "key": "C",
+    "text": "They were based on the assumption that motivation was the only key."
+   },
+   {
+    "key": "D",
+    "text": "They were incapable of appealing to teens' instinct for rebelliousness."
+   }
+  ],
+  "answer": "B",
+  "analysis": "【答案】B （细节题）\n【判型】What is a major flaw in previous interventions to help reduce junk food consumption? 直问 What is，要的是文中明确写出的具体缺陷。\n【拆句】What is a major flaw in previous interventions to help reduce junk food consumption? 主干 What is a major flaw，后跟两层修饰：in previous interventions 限定缺陷的归属，to help reduce junk food consumption 是不定式修饰 interventions 的功能。要看清 flaw 修饰的是 previous interventions，不是别的。\n【定位】The researchers argued that previous interventions have probably been unsuccessful because of a major flaw: they focused on a future, healthier you and assumed that this would be enough motivation for teenagers.\n研究者认为，以往的干预之所以可能失败，是因为一个重大缺陷：它们把重心放在\"未来更健康的你\"，并假设这就足以激励青少年。\n【选项】A)\n无中生有\nThey motivated teens to stay away from junk food only temporarily. 说\"只在短期有效\"——但原文从未提及干预的\"短期/长期\"时效问题，only temporarily 属凭空捏造。\nB)\n✓ 正确\nfocused on a future, healthier you ↔ focused on the benefits young people would reap in the future\n预判\"押注未来好处\"和 B 的 focused on the benefits young people would reap in the future 完全契合。\nC)\n过度推断\nThey were based on the assumption that motivation was the only key. 把原文assumed that this would be enough motivation 扭成\"动机是唯一关键\"——原文只说\"这一点已经足够\"，未说\"动机是唯一\"。\nD)\n张冠李戴\nThey were incapable of appealing to teens' instinct for rebelliousness. 说\"以前的干预无法触动叛逆本能\"——叛逆本性是 new intervention cleverly exploits teenagers' instinct for rebelliousness 的卖点，反推回去\"以前没用\"是考生自己脑补的，原文并未把\"未利用叛逆本能\"列为 flaw。"
+ },
+ {
+  "uid": "cet4-2025-12-1:reading1:49",
+  "exam": "cet4",
+  "paper": "cet4-2025-12-1",
+  "section": "reading1",
+  "q_no": 49,
+  "stem": "Why do doctors advise patients to take most drugs in the morning or in the evening?",
+  "options": [
+   {
+    "key": "A",
+    "text": "To discourage them from making complaints."
+   },
+   {
+    "key": "B",
+    "text": "To ensure they take the drugs as instructed."
+   },
+   {
+    "key": "C",
+    "text": "To comply with new research findings strictly."
+   },
+   {
+    "key": "D",
+    "text": "To guarantee the maximum effect of the drugs."
+   }
+  ],
+  "answer": "B",
+  "analysis": "【答案】B （细节题）\n【判型】Why do doctors advise ... 问的是原文已经给出的理由，定位到目的状语即可作答，不需自己推因果。\n【拆句】题干 Why do doctors advise patients to take most drugs in the morning or in the evening? 是 why 引导的因果问句，主干「医生为何建议病人在早上或晚上服大多数药」。advise sb. to do 是「建议某人做某事」结构。问 why 意味着答案是原文里这一建议背后的目的或原因。\n【定位】Therefore, patients are directed to take most drugs during the morning or evening primarily to ensure compliance.\n因此，病人被指示在早上或晚上服用大多数药物，主要是为了确保遵医服药。\n【选项】A)\n无中生有\nTo discourage them from making complaints 说目的是「阻止病人投诉」，原文目的只有 ensure compliance，从未提 complaints，凭空捏造。\nB)\n✓ 正确\nto ensure compliance ↔To ensure they take the drugs as instructed\n预判「为确保病人按医嘱服药」与 To ensure they take the drugs as instructed 同义，锁定该项。\nC)\n与原文相反\nTo comply with new research findings strictly 说目的是严格遵循新研究成果，但原文恰恰指出多数药未做昼夜研究（most drugs have not been studied），医生让早晚服药并非依据研究，方向相反。\nD)\n与原文相反\nTo guarantee the maximum effect of the drugs 说目的是保证药效最大，但全文论点正是医生没考虑增效时机（they rarely consider the best time to take it），早晚服药并非为了药效最大化，正好相反。"
+ },
+ {
+  "uid": "cet4-2025-12-3:reading1:49",
+  "exam": "cet4",
+  "paper": "cet4-2025-12-3",
+  "section": "reading1",
+  "q_no": 49,
+  "stem": "What does Michelin's 2022 New York guide say about Eleven Madison Park's decision?",
+  "options": [
+   {
+    "key": "A",
+    "text": "It elevates the restaurant's cooking to an art form."
+   },
+   {
+    "key": "B",
+    "text": "It proves the validity of ratings awarded by Michelin."
+   },
+   {
+    "key": "C",
+    "text": "It shows a daring foresight regarding future fine dining."
+   },
+   {
+    "key": "D",
+    "text": "It is an effort to transform the restaurant into a luxury one."
+   }
+  ],
+  "answer": "C",
+  "analysis": "【答案】C （细节题）\n【判型】What does Michelin's 2022 New York guide say about Eleven Madison Park's decision? 问指南说了什么，对应原文必有指南的引语或转述。\n【拆句】What does Michelin's 2022 New York guide say about Eleven Madison Park's decision? say about 后接讨论对象，结构线性、无陷阱。\n【定位】Now, this impressive new accomplishment validates Eleven Madison Park's decision to take meat off the menu and embrace plant-based foods, with Michelin's 2022 New York guide branding it 'a bold vision of luxury dining'.\n如今，这一令人瞩目的新成就印证了 Eleven Madison Park 撤肉、拥抱植物饮食的决定；米其林 2022 纽约指南将其誉为奢华餐饮的大胆愿景。\n【选项】A)\n张冠李戴\nIt elevates the restaurant's cooking to an art form. 取自 Their cooking is elevated to an art form，而那是米其林对三星厨师的总体描述，不是 2022 纽约指南对 Eleven Madison Park 这个决定的表态。\nB)\n与原文相反\nIt proves the validity of ratings awarded by Michelin. 把指南怎么说决定颠倒为决定证明了米其林评级的有效性，原文 validates 的对象是 decision，而不是评级。\nC)\n✓ 正确\na bold vision of luxury dining ↔a daring foresight regarding future fine dining\nIt shows a daring foresight regarding future fine dining. 同时给出大胆远见与高端、未来餐饮两个要素，且整体语气与原文引号短语一致。\nD)\n无中生有\nIt is an effort to transform the restaurant into a luxury one. 把指南的评价改成餐厅的主观努力（an effort to），且新增把餐厅变成奢华餐厅这一目的，原文从未提及。"
+ },
+ {
+  "uid": "cet4-2025-12-2:reading1:49",
+  "exam": "cet4",
+  "paper": "cet4-2025-12-2",
+  "section": "reading1",
+  "q_no": 49,
+  "stem": "In what way is the new intervention innovative?",
+  "options": [
+   {
+    "key": "A",
+    "text": "It emphasizes people's sense of social responsibility."
+   },
+   {
+    "key": "B",
+    "text": "It cleverly exploits teenagers' personal weaknesses."
+   },
+   {
+    "key": "C",
+    "text": "It takes advantage of teenagers' natural inclination."
+   },
+   {
+    "key": "D",
+    "text": "It promises immediate rather than future benefits."
+   }
+  ],
+  "answer": "C",
+  "analysis": "【答案】C （细节题）\n【判型】In what way is the new intervention innovative? 问的是\"以何种方式\"，答案在原文有具体描述。\n【拆句】In what way is the new intervention innovative? 主干 the new intervention is innovative，前置 In what way 提问。innovative 是表语形容词，整句结构简单。\n【定位】In contrast, the new intervention cleverly exploits teenagers' instinct for rebelliousness and autonomy, and the value they place on social justice.\n与之相对，新干预巧妙地利用了青少年对叛逆和自主的本能，以及他们对社会公正的重视。\n【选项】A)\n偷换概念\nIt emphasizes people's sense of social responsibility. 只抓住 the value they place on social justice 这一点，且把 teenagers 扩大成 people、把 social justice 偷换成social responsibility。\nB)\n偷换概念\nIt cleverly exploits teenagers' personal weaknesses. 把 instinct for rebelliousness and autonomy 这一中性偏正面的\"本能\"扭曲成 personal weaknesses（个人弱点）；原文并未把叛逆视为\"弱点\"。\nC)\n✓ 正确\nexploits teenagers' instinct for rebelliousness and autonomy ↔ takes advantage of teenagers' natural inclination\n预判\"顺势利用青少年天性\"和 C 的 takes advantage of teenagers' natural inclination一一对应。\nD)\n过度推断\nIt promises immediate rather than future benefits. 说新干预\"承诺即时好处\"——但原文从未提\"即时好处\"，且作者把\"许诺未来好处\"作为 previous interventions 的缺陷，并不意味着新干预走\"即时好处\"的反向路线。"
+ },
+ {
+  "uid": "cet4-2025-12-1:reading1:50",
+  "exam": "cet4",
+  "paper": "cet4-2025-12-1",
+  "section": "reading1",
+  "q_no": 50,
+  "stem": "What does the author suggest near the end of the passage?",
+  "options": [
+   {
+    "key": "A",
+    "text": "Considering drug-taking timing when prescribing drugs for patients."
+   },
+   {
+    "key": "B",
+    "text": "Making treatments less complex by taking drug timing into account."
+   },
+   {
+    "key": "C",
+    "text": "Conducting more studies to find out the best timing for treating different diseases."
+   },
+   {
+    "key": "D",
+    "text": "Finding out the most effective drugs for treating diseases through further research."
+   }
+  ],
+  "answer": "C",
+  "analysis": "【复核说明】多源分歧复核：保留C。末段明确指出仍需更多研究来确定不同疾病的最佳给药时间，直接支持C；部分新东方考后页选择A，A与前文处方建议相关，但针对末段建议不如C直接。保留此分歧供对照原卷，不声称官方唯一答案。（阅读理解（四选一）第1篇解析.pdf 第6页；新东方2025年12月考后汇总页）\n\n【答案】C （主旨题）\n【判型】What does the author suggest near the end 问作者在收尾处的整体主张，需要把末段的呼吁概括出来，而非抓某个孤立细节。\n【拆句】题干 What does the author suggest near the end of the passage? 主干「作者在文章接近结尾处建议了什么」，suggest 在此是「建议、主张」，near the end of the passage是地点状语，明确把答案锁在文章末段。这是一道带位置提示的建议题。\n【选项】A)\n以偏概全\nConsidering drug-taking timing when prescribing drugs for patients 是第三段对医生开药的观点延伸，而题干问的是 near the end 的建议；末段真正的呼吁是「做更多研究」，而非这条局部主张。\nB)\n无中生有\nMaking treatments less complex by taking drug timing into account 称考虑服药时机可让治疗「不那么复杂」，原文末段只说能让治疗更有效、惠及更多人（could help make treatments more effective and help more people worldwide），从未提less complex。\nC)\n✓ 正确\nMore research is needed to determine the best times to administer treatments for different diseases\n↔Conducting more studies to find out the best timing for treating different diseases\n预判「需更多研究找最佳给药时机」与 Conducting more studies to find out the best timing for treating different diseases 完全对应，锁定该项。\nD)\n偷换概念\nFinding out the most effective drugs for treating diseases through further research 说要研究「最有效的药物」，可末段研究的目标是「最佳给药时间」（the best times to administer treatments），全文谈的是时机而非药物本身，对象被偷换。"
+ },
+ {
+  "uid": "cet4-2025-12-3:reading1:50",
+  "exam": "cet4",
+  "paper": "cet4-2025-12-3",
+  "section": "reading1",
+  "q_no": 50,
+  "stem": "What does the awarding of three Michelin stars to Eleven Madison Park indicate?",
+  "options": [
+   {
+    "key": "A",
+    "text": "An optimistic vision of vegan foods becoming mainstream."
+   },
+   {
+    "key": "B",
+    "text": "A greater responsibility for the culinary world to undertake."
+   },
+   {
+    "key": "C",
+    "text": "A strong incentive for more restaurants to offer healthier foods to their customers."
+   },
+   {
+    "key": "D",
+    "text": "An explicit recognition of the rising importance of restaurants serving vegan foods."
+   }
+  ],
+  "answer": "D",
+  "analysis": "【答案】D （推断题）\n【判型】What does the awarding of three Michelin stars to Eleven Madison Park indicate? 中的 indicate 是推断题专属信号词。\n【拆句】What does the awarding of three Michelin stars to Eleven Madison Park indicate? 主干为 What does X indicate，X 是动名词短语 the awarding of...，结构清晰、无陷阱。\n【定位】\"Their cooking is elevated to an art form and some of their dishes are destined to become classics,\" reads Michelin's website, in a clear nod to plant-based foods' growing significance in the culinary(烹饪的) world.\n米其林官网写道：他们的烹饪被提升为一种艺术形式，他们的部分菜肴注定将成为经典；这是对植物饮食在烹饪界日益增长的重要性的明确认可。\n【选项】A)\n过度推断\nAn optimistic vision of vegan foods becoming mainstream. 把地位上升（rising importance）推到成为主流（becoming mainstream），且加上乐观愿景，跨度超过原文一步可达的范围。\nB)\n答非所问\nA greater responsibility for the culinary world to undertake. 取自 luxury companies have a real role to play and a responsibility 这种 Humm 的呼吁，而非授星事件本身所表明的含义。\nC)\n偷换概念\nA strong incentive for more restaurants to offer healthier foods to their customers. 一把素食或植物偷换成更健康的食物（healthier foods），二把地位上升变成激励更多餐厅，原文从未谈健康层面，也未谈对其他餐厅的激励效应。\nD)\n✓ 正确\nin a clear nod to plant-based foods' growing significance in the culinary(烹饪的) world ↔ An explicit recognition of the rising importance of restaurants serving vegan foods.\nAn explicit recognition of the rising importance of restaurants serving vegan foods. 仅把植物饮食地位上升在表达载体上落到提供素食的餐厅，恰是从授星事件能合理外推的一步，无超过原文的判断。"
+ },
+ {
+  "uid": "cet4-2025-12-2:reading1:50",
+  "exam": "cet4",
+  "paper": "cet4-2025-12-2",
+  "section": "reading1",
+  "q_no": 50,
+  "stem": "What conclusion can be drawn from the new research?",
+  "options": [
+   {
+    "key": "A",
+    "text": "A totally different approach could be adopted to combat advertising campaigns for snack food."
+   },
+   {
+    "key": "B",
+    "text": "An effective intervention has to be found to persuade teenagers to switch to a healthier lifestyle."
+   },
+   {
+    "key": "C",
+    "text": "Obesity can be hopefully prevented by building links between teenagers' values and healthy eating."
+   },
+   {
+    "key": "D",
+    "text": "An innovative way to beat obesity is to expose food companies' manipulative and deceptive practices."
+   }
+  ],
+  "answer": "C",
+  "analysis": "【答案】C （主旨题）\n【判型】What conclusion can be drawn from the new research? 让你为整篇研究下结论，覆盖全文而非某一段。\n【拆句】What conclusion can be drawn from the new research? 被动结构 conclusion can be drawn from X，相当于 What conclusion does the new research lead to。注意 drawn from 是\"从…得出\"，不要看反。\n【选项】A)\n以偏概全\nA totally different approach could be adopted to combat advertising campaigns for snack food. 把\"反击广告\"当作研究结论——但 fight back against the companies by buying and eating less processed food 只是干预里使用的\"虚构问卷\"内容，是实验素材，不是研究结论。\nB)\n与原文相反\nAn effective intervention has to be found to persuade teenagers to switch to a healthier lifestyle. 把\"得找到有效干预\"作为结论——但本研究本身已经提出并验证了一种有效干预，结论是\"这条路有希望\"而不是\"还得继续找\"。\nC)\n✓ 正确\nassociating a healthy diet with teenagers' own values seems to be a promising avenue to prevent obesity\n↔\nObesity can be hopefully prevented by building links between teenagers' values and healthy eating.\nteenagers' own values ↔teenagers' values\nC 既包含\"青少年价值观\"又包含\"健康饮食\"和\"防肥胖\"三个要素，正好对应主线串出的结论。\nD)\n以偏概全\nAn innovative way to beat obesity is to expose food companies' manipulative and deceptive practices. 把\"揭露食品公司套路\"当结论——但 the manipulative and deceptive strategies 只是新干预里给学生看的材料之一，并非研究结论本身。研究结论是\"把饮食与青少年价值观挂钩\"，揭露公司只是其中的具体手段。"
+ }
+]

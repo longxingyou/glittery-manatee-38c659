@@ -24,6 +24,8 @@ const AdminLayout = React.lazy(() => import('./components/ui/card').then((m) => 
 const AdminDashboard = React.lazy(() => import('./components/ui/card').then((m) => ({ default: m.AdminDashboard })))
 const PostEditorPage = React.lazy(() => import('./components/ui/card').then((m) => ({ default: m.PostEditorPage })))
 const CategoryManager = React.lazy(() => import('./components/ui/card').then((m) => ({ default: m.CategoryManager })))
+const CollectionManager = React.lazy(() => import('./components/collection-manager').then((m) => ({ default: m.CollectionManager })))
+const ReadingCabin = React.lazy(() => import('./components/reading-cabin').then((m) => ({ default: m.ReadingCabin })))
 const SettingsPanel = React.lazy(() => import('./components/ui/card').then((m) => ({ default: m.SettingsPanel })))
 const UserManager = React.lazy(() => import('./components/ui/card').then((m) => ({ default: m.UserManager })))
 const FeedbackManager = React.lazy(() => import('./components/ui/card').then((m) => ({ default: m.FeedbackManager })))
@@ -61,6 +63,7 @@ const PeriodicTable = React.lazy(async () => {
 const LessonsIndex = React.lazy(() => import('./components/lessons-index').then((m) => ({ default: m.LessonsIndex })))
 const LessonPage = React.lazy(() => import('./components/lesson-page').then((m) => ({ default: m.LessonPage })))
 const XdnmbBrowser = React.lazy(() => import('./components/xdnmb-browser').then((m) => ({ default: m.XdnmbBrowser })))
+const StudyHub = React.lazy(() => import('./components/study-hub').then((m) => ({ default: m.StudyHub })))
 const AdminGateWrap = React.lazy(() => import('./components/ui/card').then((m) => ({ default: m.AdminGateWrap })))
 
 type AnyLazy = LazyExoticComponent<ComponentType<unknown>>
@@ -135,6 +138,11 @@ export const getRouter = async () => {
     getParentRoute: () => adminRoute,
     component: wrap(CategoryManager as unknown as AnyLazy),
   })
+  const adminCollectionsRoute = createRoute({
+    path: 'collections',
+    getParentRoute: () => adminRoute,
+    component: wrap(CollectionManager as unknown as AnyLazy),
+  })
   const adminSettingsRoute = createRoute({
     path: 'settings',
     getParentRoute: () => adminRoute,
@@ -169,6 +177,17 @@ export const getRouter = async () => {
     path: 'xdnmb',
     getParentRoute: () => adminRoute,
     component: wrap(XdnmbBrowser as unknown as AnyLazy),
+  })
+  const adminStudyRoute = createRoute({
+    path: 'study',
+    getParentRoute: () => adminRoute,
+    component: wrap(StudyHub as unknown as AnyLazy),
+  })
+  // 彩蛋：后台预览的线稿阅读小屋（仅管理员可见，不进入公开导航）
+  const adminCabinRoute = createRoute({
+    path: 'cabin',
+    getParentRoute: () => adminRoute,
+    component: wrap(ReadingCabin as unknown as AnyLazy),
   })
   // /share：网络工具分享模式的公开页（免登录，凭 SG_SHARE cookie 访问 /api/net）
   // 不走 AdminGateWrap；页面挂载时经 /api/net?action=share_info 自检，invalid 则显示拒绝提示
@@ -367,12 +386,15 @@ export const getRouter = async () => {
     adminNewRoute,
     adminEditRoute,
     adminCategoriesRoute,
+    adminCollectionsRoute,
     adminUsersRoute,
     adminFeedbackRoute,
     adminContentRoute,
     adminNetworkRoute,
     adminTrafficRoute,
     adminXdnmbRoute,
+    adminStudyRoute,
+    adminCabinRoute,
     adminSettingsRoute,
   ])
 

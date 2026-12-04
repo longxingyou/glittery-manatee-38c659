@@ -47,6 +47,12 @@
       "name": "COMMENT_WRITE_LIMITER",
       "namespace_id": "1001",
       "simple": { "limit": 20, "period": 60 }
+    },
+    {
+      // 小游戏中心「什么打败什么」：每 IP 每分钟最多 30 次判定（每局一轮一次调用）
+      "name": "BEATS_JUDGE_LIMITER",
+      "namespace_id": "1002",
+      "simple": { "limit": 30, "period": 60 }
     }
   ],
   // 每小时 :00 刷文章列表 KV 并顺带预热 Neon（SELECT 1）+ wenyuan-sync 对账。
@@ -79,7 +85,12 @@
     "OSCA_BUCKET": "22058-ccpy-232011",
     "OSCA_REGION": "us-east-1",
     // Neon 降级库（VPS 网关 JSON 文档存储）；密钥走 secret DEGRADED_DB_SECRET
-    "DEGRADED_DB_URL": "https://gw.loong.me.uk"
+    "DEGRADED_DB_URL": "https://gw.loong.me.uk",
+    // 小游戏「什么打败什么」的裁判模型（OpenAI 兼容端点）：
+    // 只配 base/model，key 走 secret BEATS_LLM_API_KEY；换 Gemini 等改这两项即可。
+    // 未配置 key 时 /api/beats 自动降级为本地规则，不会报错。
+    "BEATS_LLM_BASE_URL": "https://api.deepseek.com/v1",
+    "BEATS_LLM_MODEL": "deepseek-chat"
   },
   // 敏感配置全部走 secret（wrangler secret put），不写在这里：
   //   DATABASE_URL        Neon Postgres 连接串（pooled 或直连均可）
@@ -99,5 +110,6 @@
   //   OSCA_SECRET_KEY     OSCA 对象存储 AccessKeySecret
   //   DEGRADED_DB_URL     Neon 降级库地址（VPS 网关，如 https://gw.loong.me.uk）
   //   DEGRADED_DB_SECRET  降级库共享密钥（= 网关容器 DEGRADED_DB_SECRET）
+  //   BEATS_LLM_API_KEY   小游戏裁判的模型 API key（OpenAI 兼容端点；未配置则走本地规则）
   // 本地开发由 .dev.vars 提供（已在 .gitignore 中忽略）。
 }

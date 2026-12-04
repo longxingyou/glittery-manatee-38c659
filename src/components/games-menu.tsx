@@ -15,9 +15,13 @@ interface GameDef {
   url: string
   /** 对方站点发送 X-Frame-Options 禁止内嵌：不渲染 iframe，直接给「新标签打开」引导 */
   noEmbed?: boolean
+  /** 站点自建页面（同源）：不参与第三方域名预热与 frame-src 白名单 */
+  self?: boolean
 }
 
 const GAMES: GameDef[] = [
+  // 第一方游戏：同源页面，判定接口 /api/beats（外部 LLM + 本地规则兜底）
+  { id: 'beats', nameKey: 'beats.name', descKey: 'beats.desc', url: '/play/beats', self: true },
   { id: 'chemiss', nameKey: 'games.chemiss.name', descKey: 'games.chemiss.desc', url: 'https://bil812.github.io/Chemiss/' },
   { id: 'tetris', nameKey: 'games.tetris.name', descKey: 'games.tetris.desc', url: 'https://chvin.github.io/react-tetris/' },
   // play2048.co 用 frame-ancestors 'self' 禁止第三方嵌入，改用无此限制的 2048.org
@@ -31,8 +35,8 @@ function gameName(g: GameDef, t: (k: string) => string): string {
   return g.nameKey ? t(g.nameKey) : g.id
 }
 
-/** 允许被 frame-src 嵌入的域名（与安全头中间件中的 CSP 保持一致） */
-export const GAME_FRAME_HOSTS = GAMES.map((g) => new URL(g.url).host)
+/** 允许被 frame-src 嵌入的域名（与安全头中间件中的 CSP 保持一致；同源游戏不需要） */
+export const GAME_FRAME_HOSTS = GAMES.filter((g) => !g.self).map((g) => new URL(g.url).host)
 
 /** 注入 <link rel="dns-prefetch|preconnect">（幂等），加速第三方游戏站首次连接 */
 function ensureWarmLink(rel: string, href: string) {
@@ -46,10 +50,12 @@ function ensureWarmLink(rel: string, href: string) {
   document.head.appendChild(link)
 }
 
-function warmGameHosts(activeUrl: string) {
+function warmGameHosts(active: GameDef) {
   // 全部候选域名先做廉价的 DNS 预解析，当前游戏域名升级为完整预连接
-  for (const g of GAMES) ensureWarmLink('dns-prefetch', new URL(g.url).origin)
-  ensureWarmLink('preconnect', new URL(activeUrl).origin)
+  for (const g of GAMES) {
+    if (!g.self) ensureWarmLink('dns-prefetch', new URL(g.url).origin)
+  }
+  if (!active.self) ensureWarmLink('preconnect', new URL(active.url).origin)
 }
 
 export function GamesMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -83,8 +89,8 @@ export function GamesMenu({ open, onClose }: { open: boolean; onClose: () => voi
   // 打开时预热第三方游戏站点连接（DNS/TLS 提前握手），切换游戏时预连新站
   React.useEffect(() => {
     if (!open) return
-    warmGameHosts(active.url)
-  }, [open, active.url])
+    warmGameHosts(active)
+  }, [open, active])
 
   // 关闭时彻底复位：清掉超时、重置状态，避免下次打开闪现旧遮罩
   React.useEffect(() => {
@@ -169,12 +175,16 @@ export function GamesMenu({ open, onClose }: { open: boolean; onClose: () => voi
           </div>
         </header>
         <div className="games-stage">
+          {/* 第三方 iframe 内的键盘操作无法被读屏稳定描述，这里给一条外部说明+
+              「新标签打开」始终可用，作为无障碍兜底 */}
+          <p id="games-frame-help" className="sr-only">{t('games.frame.a11y')}</p>
           {!active.noEmbed && (
             <iframe
               key={`${active.id}-${frameKey}`}
               ref={handleFrameMount}
               src={active.url}
               title={gameName(active, t)}
+              aria-describedby="games-frame-help"
               className="games-frame"
               loading="lazy"
               allow="fullscreen; autoplay; gamepad"

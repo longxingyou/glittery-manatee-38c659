@@ -368,6 +368,22 @@ export function CommentSection({ postSlug }: { postSlug: string }) {
 
   useMermaidLazy(sectionRef, [comments])
 
+  // 文章页“纠错”按钮：把预填内容送进主评论框并滚动到评论区。
+  // 已有草稿时不覆盖，避免用户正在写的内容被冲掉。
+  useEffect(() => {
+    const onPrefill = (event: Event) => {
+      const text = (event as CustomEvent<string>).detail
+      if (typeof text !== 'string' || !text.trim()) return
+      setBody((prev) => (prev.trim() ? prev : text))
+      sectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      window.setTimeout(() => {
+        sectionRef.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus()
+      }, 320)
+    }
+    window.addEventListener('sg-comment-prefill', onPrefill)
+    return () => window.removeEventListener('sg-comment-prefill', onPrefill)
+  }, [])
+
   const flash = (msg: string) => {
     setNotice(msg)
     window.setTimeout(() => setNotice((n) => (n === msg ? '' : n)), 3000)
@@ -552,7 +568,7 @@ export function CommentSection({ postSlug }: { postSlug: string }) {
   const publishedCount = comments.filter((c) => c.status === 'published').length
 
   return (
-    <section ref={sectionRef} className="comments-section">
+    <section ref={sectionRef} id="comments" className="comments-section">
       <div className="comments-heading"><div><MessageSquareText size={19} /><h2>{t('comments.heading')}</h2><span>{publishedCount}</span></div><p><ShieldCheck size={14} /> {t('comments.verified.only')}</p></div>
 
       {comments.length > 0 && (

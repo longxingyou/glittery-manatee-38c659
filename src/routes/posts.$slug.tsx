@@ -1,12 +1,15 @@
 import { createFileRoute, Link, notFound } from '@tanstack/react-router'
-import { ArrowLeft, CalendarDays, Check, Clock3, Download, Globe, Hash, Printer, Share2, UserRound } from 'lucide-react'
+import { CalendarDays, Check, Clock3, Download, Globe, Hash, History, ListTodo, Printer, Share2, UserRound } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { ArticleBreadcrumb, ArticleConnections, ArticleSeriesBanner, PostPager, ReaderTools } from '@/components/article-enhance'
 import { ArticleOutline } from '@/components/article-outline'
 import { CommentSection } from '@/components/comment-section'
+import { ScrollOrb } from '@/components/scroll-orb'
 import { AttachmentPanel, publicServerFns } from '@/components/public-fns'
-import { getPostSiblings, DEFAULT_SITE_TITLE, DEFAULT_POST_AUTHOR, type PostData } from '@/lib/utils'
+import { getPostSiblings, seriesSlug, DEFAULT_SITE_TITLE, DEFAULT_POST_AUTHOR, type PostData } from '@/lib/utils'
 import { renderMarkdown, extractHeadingsFromHtml } from '@/lib/markdown'
 import { ensureMathForSource } from '@/lib/markdown-math'
+import { isBookmarked, recordRead, subscribeLocalReading, toggleBookmark } from '@/lib/local-reading'
 import { useMermaidLazy } from '@/lib/use-mermaid'
 import { getPublicOrigin } from '@/lib/server-env'
 import { saveBlob } from '@/lib/export-doc'
@@ -25,6 +28,11 @@ export const Route = createFileRoute('/posts/$slug')({
     const listPromise = publicServerFns.publishedPostsFn().catch(() => null)
     // 彩蛋开关并行拉取（失败默认关闭，不阻断正文加载）
     const eggPromise = publicServerFns.postEggMetaFn({ data: { slug } }).catch(() => ({ enabled: false }))
+    // 互链关系只读搜索索引（KV/静态），不额外查 Neon；失败时整块隐藏。
+    // 预览态不展示（草稿尚未进入已发布索引，避免给出过期关系）。
+    const connectionsPromise = isPreview
+      ? Promise.resolve(null)
+      : publicServerFns.postConnectionsFn({ data: { slug } }).catch(() => null)
 
     // 预览模式：管理员实时版本优先（内部 requireAdmin，非管理员返回 null）
     let post = null as Awaited<ReturnType<typeof publicServerFns.getPublishedPostFn>>
@@ -37,6 +45,7 @@ export const Route = createFileRoute('/posts/$slug')({
     }
     const all = await listPromise
     const egg = await eggPromise
+    const connections = await connectionsPromise
 
     if (post) {
       // 客户端软导航（非首屏）时先按需加载 KaTeX，避免正文以 TeX 占位符形式先出现。
@@ -46,13 +55,13 @@ export const Route = createFileRoute('/posts/$slug')({
       const siblings = post.translationKey && all
         ? getPostSiblings(all, post.slug)
         : [post]
-      return { post, siblings, egg }
+      return { post, siblings, egg, connections }
     }
     // 非预览模式下 published 查不到时，再给草稿兜底（兼容历史无参预览链接）；
     // adminPostPreviewFn 内部 requireAdmin，非管理员/无效 slug 仍 404
     if (!isPreview) {
       const draft = await publicServerFns.adminPostPreviewFn({ data: { slug } }).catch(() => null)
-      if (draft) return { post: draft, siblings: [], egg }
+      if (draft) return { post: draft, siblings: [], egg, connections: null }
     }
     throw notFound()
   },
@@ -135,8 +144,12 @@ async function copyText(text: string): Promise<boolean> {
 function RouteComponent() {
   const t = useT()
   const catName = useCatName()
-  const { post, siblings, egg } = Route.useLoaderData()
+  const { post, siblings, egg, connections } = Route.useLoaderData()
   const [copied, setCopied] = useState(false)
+  const [fontSize, setFontSize] = useState(16)
+  const [focus, setFocus] = useState(false)
+  const [prefsReady, setPrefsReady] = useState(false)
+  const [bookmarked, setBookmarked] = useState(false)
   const articleRef = useRef<HTMLDivElement>(null)
   // 彩蛋下载菜单（hooks 必须置顶，不能放在条件分支内）
   const eggFrameRef = useRef<HTMLIFrameElement>(null)
@@ -146,6 +159,80 @@ function RouteComponent() {
   // 使大纲按钮直接进入首屏 HTML（不依赖水合，弱网下也可见）
   const articleHtml = useMemo(() => renderMarkdown(post.content), [post.content])
   const initialHeadings = useMemo(() => extractHeadingsFromHtml(articleHtml), [articleHtml])
+  // 待办数量：Obsidian callout `> [!todo]` 与常见 `TODO:` 行都算，只作提示不阻断阅读
+  const postSeries = useMemo(() => {
+    const slug = seriesSlug(post.series)
+    if (!slug || !post.series) return null
+    return {
+      name: post.series,
+      slug,
+      position: connections?.series?.position ?? 0,
+      total: connections?.series?.total ?? 0,
+    }
+  }, [post.series, connections])
+
+  const todoCount = useMemo(() => {
+    const callouts = (post.content.match(/>\s*\[!todo\][+-]?/gi) || []).length
+    const lines = (post.content.match(/^\s*(?:[-*]\s*)?TODO[:：]/gim) || []).length
+    return callouts + lines
+  }, [post.content])
+
+  // 阅读偏好：首次挂载后读取 localStorage，避免 SSR/水合首帧不一致；
+  // prefsReady 之前不写回，否则默认值会覆盖用户已保存的字号。
+  useEffect(() => {
+    try {
+      const saved = Number(localStorage.getItem('sg-prose-size'))
+      if (Number.isFinite(saved) && saved >= 14 && saved <= 22) setFontSize(saved)
+      setFocus(localStorage.getItem('sg-focus-mode') === '1')
+    } catch { /* 隐私模式/禁用存储：保持默认 */ }
+    setPrefsReady(true)
+  }, [])
+
+  useEffect(() => {
+    if (!prefsReady) return
+    document.documentElement.style.setProperty('--prose-size', `${fontSize}px`)
+    try { localStorage.setItem('sg-prose-size', String(fontSize)) } catch { /* ignore */ }
+  }, [fontSize, prefsReady])
+
+  useEffect(() => {
+    if (!prefsReady) return
+    if (focus) document.documentElement.dataset.focus = 'on'
+    else delete document.documentElement.dataset.focus
+    try { localStorage.setItem('sg-focus-mode', focus ? '1' : '0') } catch { /* ignore */ }
+  }, [focus, prefsReady])
+
+  // 离开文章页时移除专注模式，避免污染首页/后台
+  useEffect(() => () => { delete document.documentElement.dataset.focus }, [])
+
+  // 本地阅读书架：进入文章记一条历史；收藏状态跟随同标签页/跨标签页变更
+  useEffect(() => {
+    const entry = { slug: post.slug, title: post.title, summary: post.summary, categories: post.categories, date: post.date }
+    // 预览草稿不进“最近阅读”，避免管理员书架被未发布稿占满
+    if (post.status === 'published') recordRead(entry)
+    setBookmarked(isBookmarked(post.slug))
+    return subscribeLocalReading(() => setBookmarked(isBookmarked(post.slug)))
+  }, [post.slug, post.title, post.summary, post.categories, post.date, post.status])
+
+  const changeFontSize = (delta: number) => {
+    setFontSize((value) => Math.min(22, Math.max(14, value + delta)))
+  }
+
+  const handleCorrect = () => {
+    window.dispatchEvent(new CustomEvent('sg-comment-prefill', {
+      detail: t('post.correct.prefill', { title: post.title }),
+    }))
+  }
+
+  const handleBookmark = () => {
+    const next = toggleBookmark({
+      slug: post.slug,
+      title: post.title,
+      summary: post.summary,
+      categories: post.categories,
+      date: post.date,
+    })
+    setBookmarked(next)
+  }
 
   // 彩蛋文章：整页接管，隐藏站点默认 chrome（侧边栏/目录/返回等）
   const isEggTakeover = egg.enabled
@@ -278,7 +365,12 @@ function RouteComponent() {
       <div className="article-scroll">
         <div className="article-shell">
           <article className="article-page">
-          <Link to="/" className="back-link" title={t('post.back.title')}><ArrowLeft size={15} />{t('post.back')}</Link>
+          <ArticleBreadcrumb
+            category={post.categories[0]}
+            series={postSeries ? { name: postSeries.name, slug: postSeries.slug } : undefined}
+            title={post.title}
+          />
+          <ArticleSeriesBanner series={postSeries} />
           <header className="article-header">
             <div className="article-kicker">// FIELD_NOTE_{post.date.replaceAll('-', '')}</div>
             <h1>{post.title}</h1>
@@ -288,6 +380,16 @@ function RouteComponent() {
               <span title={t('post.meta.date')}><CalendarDays size={14} />{post.date}</span>
               <span title={t('post.meta.reading')}><Clock3 size={14} />{t('post.reading', { n: post.readingTime })}</span>
               <span title={t('post.meta.categories')}><Hash size={14} />{post.categories.map((c: string) => catName(c)).join(' · ')}</span>
+              {post.updatedAt && (
+                <span title={t('post.meta.updated')}>
+                  <History size={14} />{t('post.meta.updated')} {post.updatedAt.slice(0, 10)}
+                </span>
+              )}
+              {todoCount > 0 && (
+                <span className="post-todo-meta" title={t('post.todo.hint')}>
+                  <ListTodo size={14} />{t('post.todo', { n: todoCount })}
+                </span>
+              )}
               {post.downloadable && (
                 <Link to="/export/$slug" params={{ slug: post.slug }} className="post-download-btn" title={t('post.download.title')}>
                   <Download size={14} />{t('post.download')}
@@ -297,6 +399,15 @@ function RouteComponent() {
                 {copied ? <><Check size={14} />{t('post.share.copied')}</> : <><Share2 size={14} />{t('post.share')}</>}
               </button>
             </div>
+            <ReaderTools
+              fontSize={fontSize}
+              onFontSize={changeFontSize}
+              focus={focus}
+              onToggleFocus={() => setFocus((value) => !value)}
+              onCorrect={handleCorrect}
+              bookmarked={bookmarked}
+              onToggleBookmark={handleBookmark}
+            />
             {siblings.length > 1 && (
               <div className="post-lang-bar">
                 <span className="post-lang-label">{t('post.lang')}</span>
@@ -309,15 +420,18 @@ function RouteComponent() {
             )}
           </header>
           <div className="article-rule" />
+          <ArticleConnections connections={connections} />
           <div
             ref={articleRef}
-            className="markdown-body"
+            className="markdown-body post-body"
             dangerouslySetInnerHTML={{ __html: articleHtml }}
           />
+          <PostPager prev={connections?.prev ?? null} next={connections?.next ?? null} />
           <AttachmentPanel postSlug={post.slug} />
           <CommentSection postSlug={post.slug} />
           </article>
           <ArticleOutline containerRef={articleRef} docId={post.slug} initialHeadings={initialHeadings} />
+          <ScrollOrb targetRef={articleRef} />
         </div>
       </div>
     </div>

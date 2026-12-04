@@ -1,0 +1,1817 @@
+import * as React from 'react'
+import { Link } from '@tanstack/react-router'
+import { ArrowUpRight, CornerDownLeft, Download, Play, Sparkles } from 'lucide-react'
+
+import openLibraryData from '../../content/open-library.json'
+import { CabinCat3D } from '@/components/cabin-cat-3d'
+import { CabinRunner } from '@/components/cabin-runner'
+import { useT } from '@/lib/i18n'
+import { publicServerFns } from '@/components/public-fns'
+import { collectionsToGroups, mergeStaticPosts, type CollectionLike } from '@/lib/series'
+import type { PostData } from '@/lib/utils'
+
+/**
+ * 后台彩蛋：终端阅读小屋（/admin/cabin）。
+ *
+ * 视觉参考了 ranger / btop / neofetch / tmux / VS Code 集成终端：
+ * 左侧资源树、主面板、底部命令输入、状态栏、CRT 扫描线，以及一只会走动、
+ * 打盹、被摸会冒爱心的 ASCII 桌宠猫 miso。
+ *
+ * 所有数据仍然来自真实合集；便签、环境音与猫的心情只留在当前设备。
+ */
+
+type Phase = 'dawn' | 'day' | 'dusk' | 'night'
+type Weather = 'clear' | 'rain' | 'snow'
+type Tab = 'books' | 'library' | 'pet' | 'fortune' | 'note'
+type CatMood = 'idle' | 'walk' | 'sleep' | 'purr' | 'owo' | 'poke' | 'cry' | 'sad'
+
+
+type CabinBook = {
+  id: string
+  name: string
+  description?: string | null
+  posts: PostData[]
+  hue: number
+}
+
+type OpenLibraryVideo = {
+  num: string
+  title: string
+  size?: string
+  url: string
+  vtt?: string
+  filename?: string
+}
+
+type OpenLibraryMaterial = { title: string; url: string; size?: string }
+
+type OpenLibraryCourse = {
+  id: string
+  source: string
+  category: string
+  name: string
+  short?: string
+  meta?: string
+  materials?: OpenLibraryMaterial[]
+  videos: OpenLibraryVideo[]
+}
+
+const OPEN_LIBRARY = openLibraryData as {
+  stats: { courses: number; videos: number; materials: number; sizeLabel: string }
+  courses: OpenLibraryCourse[]
+}
+
+const PHASES: Phase[] = ['dawn', 'day', 'dusk', 'night']
+const WEATHERS: Weather[] = ['clear', 'rain', 'snow']
+const NOTE_KEY = 'sg:cabin-note'
+const TABS: Tab[] = ['books', 'library', 'pet', 'fortune', 'note']
+
+const COMMANDS = [
+  'help', 'ls', 'open', 'books', 'library', 'fortune', 'weather', 'time',
+  'lamp', 'sound', 'crt', 'zen', 'note', 'pet', 'cat', 'feed',
+  'owo', 'qwq', 'debug', 'game', 'nyan', 'matrix', 'sl', 'cowsay',
+  'neofetch', 'clear', 'reset', 'whoami', 'sudo', 'exit',
+] as const
+
+const SPIN_FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
+
+type PaletteEntry = { group: string; label: string; hint: string; run: () => void }
+
+const BOOT_LINES = [
+  'syntax-garden terminal v1.1.0 (cabin build)',
+  'last login: today on ttys001',
+  '$ cd ~/cabin',
+  'mounting bookshelf ............ ok',
+  'warming desk lamp ............. ok',
+  'waking miso ................... zZz',
+  '$ ./cabin --tui',
+]
+
+// 桌宠改用单行颜文字；不再用 ASCII 拼身体，避免头身比例和胡须误读。
+// 3D 猫在宠页面单独渲染，这里只负责 TUI 里的小脸。
+const CAT_FACE: Record<CatMood, string> = {
+  idle: '(=^･ω･^=)',
+  walk: '(=^･ω･^=)',
+  sleep: '(=－ω－=)',
+  purr: '(=^ω^=)',
+  owo: '(=OωO=)',
+  poke: '(=>ω<=)',
+  cry: '(=；ω；=)',
+  sad: '(=_=)',
+}
+
+const CRYSTAL = `      .-"""-.
+     /  .-.  \\
+    |  ( o )  |
+     \\  '-'  /
+      '-...-'`
+
+const CAT_LINES = ['purr.', 'meow.', '$ cat /dev/attention', 'miso approves.', 'ok, one more chin scratch.']
+
+const NYAN_FRAMES = [
+  `   /\\_/\\
+  ( o.o )
+  (  w  )
+   > ^ <`,
+  `   /\\_/\\
+  ( -.- )
+  (  w  )
+   > ^ <`,
+]
+
+const TRAIN = `      ====        ________                ___________
+  _D _|  |_______/        \\__I_I_____===__|_________|
+   |(_)---  |   H\\________/ |   |        =|___ ___|
+   |___|___|_|_H_|__|__|_|_|_H_|__|__|_|_|_|_|_|_|_|`
+
+const MATRIX_GLYPHS = 'アイウエオカキクケコサシスセソタチツテトナニヌネノ0123456789ABCDEF'
+const MATRIX_COLUMNS = Array.from({ length: 22 }, (_, column) =>
+  Array.from({ length: 22 }, (_, row) => MATRIX_GLYPHS[(column * 7 + row * 11) % MATRIX_GLYPHS.length]).join('\n'),
+)
+
+const SKY_STARS = Array.from({ length: 16 }, (_, index) => ({
+  left: `${(index * 37 + 11) % 90 + 5}%`,
+  top: `${(index * 53 + 7) % 56 + 8}%`,
+  delay: `${(index % 5) * 0.5}s`,
+}))
+
+function phaseFromHour(hour: number): Phase {
+  if (hour >= 5 && hour < 8) return 'dawn'
+  if (hour >= 8 && hour < 17) return 'day'
+  if (hour >= 17 && hour < 20) return 'dusk'
+  return 'night'
+}
+
+function hashHue(value: string): number {
+  let hash = 2166136261
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index)
+    hash = Math.imul(hash, 16777619)
+  }
+  return Math.abs(hash) % 360
+}
+
+function formatDate(value: string) {
+  return value.slice(0, 10)
+}
+
+export function ReadingCabin() {
+  const t = useT()
+  const [posts, setPosts] = React.useState<PostData[] | null>(null)
+  const [collections, setCollections] = React.useState<CollectionLike[]>([])
+  const [failed, setFailed] = React.useState(false)
+  const [libraryQuery, setLibraryQuery] = React.useState('')
+  const [libraryCourseId, setLibraryCourseId] = React.useState(OPEN_LIBRARY.courses[0]?.id ?? '')
+  const [libraryVideo, setLibraryVideo] = React.useState<{ course: OpenLibraryCourse; video: OpenLibraryVideo } | null>(null)
+
+  // 初值固定为夜晚：服务端 UTC 与访客本地时区不同，挂载后再校正。
+  const [phase, setPhase] = React.useState<Phase>('night')
+  const [weather, setWeather] = React.useState<Weather>('clear')
+  const [lamp, setLamp] = React.useState(true)
+
+  const [sound, setSound] = React.useState(false)
+  const [crt, setCrt] = React.useState(true)
+
+  const [tab, setTab] = React.useState<Tab>('books')
+  const [selected, setSelected] = React.useState(0)
+  const [out, setOut] = React.useState<string[]>([])
+
+  const [fortune, setFortune] = React.useState<PostData | null>(null)
+  const [rolling, setRolling] = React.useState(false)
+  const [typedTitle, setTypedTitle] = React.useState('')
+  const [spinFrame, setSpinFrame] = React.useState(0)
+  const [fish, setFish] = React.useState<{ id: number; x: number } | null>(null)
+
+  const [paletteOpen, setPaletteOpen] = React.useState(false)
+  const [paletteQuery, setPaletteQuery] = React.useState('')
+  const [paletteIndex, setPaletteIndex] = React.useState(0)
+  const [stickyMod, setStickyMod] = React.useState<'none' | 'ctrl' | 'alt'>('none')
+  const [zen, setZen] = React.useState(false)
+  const [gameOpen, setGameOpen] = React.useState(false)
+  const [pulse, setPulse] = React.useState(false)
+  const [face, setFace] = React.useState<CatMood | null>(null)
+  const [debug, setDebug] = React.useState(false)
+  const [glitch, setGlitch] = React.useState(false)
+  const [nyan, setNyan] = React.useState(false)
+  const [nyanFrame, setNyanFrame] = React.useState(0)
+  const [matrix, setMatrix] = React.useState(false)
+  const [train, setTrain] = React.useState(false)
+
+  const [note, setNote] = React.useState('')
+  const [noteSaved, setNoteSaved] = React.useState(false)
+
+  const [bootStep, setBootStep] = React.useState(0)
+  const [bootDone, setBootDone] = React.useState(false)
+
+  const [input, setInput] = React.useState('')
+  const [history, setHistory] = React.useState<string[]>([])
+  const [histIndex, setHistIndex] = React.useState(-1)
+  const [clock, setClock] = React.useState('--:--')
+
+  const [catMood, setCatMood] = React.useState<CatMood>('idle')
+  const [catX, setCatX] = React.useState(62)
+  const [catBlink, setCatBlink] = React.useState(false)
+  const [purring, setPurring] = React.useState(false)
+  const [petCount, setPetCount] = React.useState(0)
+  const [bubble, setBubble] = React.useState('')
+  const [hearts, setHearts] = React.useState<{ id: number; dx: number }[]>([])
+
+  const inputRef = React.useRef<HTMLInputElement>(null)
+  const noteRef = React.useRef<HTMLTextAreaElement>(null)
+  const gutterRef = React.useRef<HTMLDivElement>(null)
+  const paletteRef = React.useRef<HTMLInputElement>(null)
+  const paletteListRef = React.useRef<HTMLDivElement>(null)
+  const saveTimer = React.useRef(0)
+  const fortuneTimer = React.useRef(0)
+  const petTimer = React.useRef(0)
+  const bubbleTimer = React.useRef(0)
+  const heartSeq = React.useRef(0)
+  const heartTimers = React.useRef<number[]>([])
+  const audioRef = React.useRef<{ ctx: AudioContext; master: GainNode } | null>(null)
+  const pulseTimer = React.useRef(0)
+  const faceTimer = React.useRef(0)
+  const touchStart = React.useRef<{ x: number; y: number } | null>(null)
+  const lastActivity = React.useRef(Date.now())
+  const pokeCount = React.useRef(0)
+  const pokeAt = React.useRef(0)
+  const nyanTimer = React.useRef(0)
+  const trainTimer = React.useRef(0)
+
+  const load = React.useCallback(async () => {
+    setFailed(false)
+    setPosts(null)
+    try {
+      const [cached, staticPosts, publicCollections] = await Promise.all([
+        publicServerFns.publishedPostsFn(),
+        publicServerFns.staticPostsFn(),
+        publicServerFns.publicCollectionsFn(),
+      ])
+      setPosts(mergeStaticPosts(cached, staticPosts))
+      setCollections(publicCollections)
+    } catch {
+      setFailed(true)
+      setPosts([])
+    }
+  }, [])
+
+  React.useEffect(() => { void load() }, [load])
+
+  React.useEffect(() => {
+    setPhase(phaseFromHour(new Date().getHours()))
+  }, [])
+
+  React.useEffect(() => {
+    try { setNote(localStorage.getItem(NOTE_KEY) ?? '') } catch { /* 隐私模式忽略 */ }
+  }, [])
+
+  React.useEffect(() => {
+    const tick = () => {
+      const now = new Date()
+      setClock(`${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`)
+    }
+    tick()
+    const id = window.setInterval(tick, 20000)
+    return () => window.clearInterval(id)
+  }, [])
+
+  // 启动动画：逐行敲出登录信息；任意按键或点击可跳过。
+  React.useEffect(() => {
+    if (bootDone) return
+    if (bootStep >= BOOT_LINES.length) {
+      const id = window.setTimeout(() => setBootDone(true), 420)
+      return () => window.clearTimeout(id)
+    }
+    const id = window.setTimeout(() => setBootStep((value) => value + 1), 260)
+    return () => window.clearTimeout(id)
+  }, [bootStep, bootDone])
+
+  React.useEffect(() => {
+    if (bootDone) return
+    const skip = () => setBootDone(true)
+    window.addEventListener('keydown', skip)
+    return () => window.removeEventListener('keydown', skip)
+  }, [bootDone])
+
+  React.useEffect(() => {
+    if (!bootDone) return
+    const id = window.setTimeout(() => inputRef.current?.focus(), 80)
+    return () => window.clearTimeout(id)
+  }, [bootDone])
+
+  React.useEffect(() => {
+    if (tab !== 'note') return
+    const id = window.setTimeout(() => noteRef.current?.focus(), 80)
+    return () => window.clearTimeout(id)
+  }, [tab])
+
+  React.useEffect(() => {
+    if (!bootDone) return
+    const id = window.setInterval(() => {
+      if (Date.now() - lastActivity.current > 30000) {
+        setCatMood('sleep')
+        return
+      }
+      setCatMood((current) => {
+        if (current === 'purr') return current
+        const pool: CatMood[] = ['idle', 'walk', 'idle', 'walk']
+        return pool[Math.floor(Math.random() * pool.length)] ?? 'idle'
+      })
+      setCatX(20 + Math.random() * 58)
+    }, 6800)
+    return () => window.clearInterval(id)
+  }, [bootDone])
+
+  // 切换面板时给一点「换场景」的闪烁感。
+  React.useEffect(() => {
+    setGlitch(true)
+    const id = window.setTimeout(() => setGlitch(false), 180)
+    return () => window.clearTimeout(id)
+  }, [tab])
+
+  // 像桌宠一样：离开窗口会难过，回来后恢复。
+  React.useEffect(() => {
+    const onBlur = () => {
+      if (faceTimer.current) window.clearTimeout(faceTimer.current)
+      setFace('sad')
+      setBubble('come back?')
+      if (bubbleTimer.current) window.clearTimeout(bubbleTimer.current)
+      bubbleTimer.current = window.setTimeout(() => setBubble(''), 4000)
+    }
+    const onFocus = () => {
+      setFace((current) => (current === 'sad' ? null : current))
+      setBubble('')
+    }
+    window.addEventListener('blur', onBlur)
+    window.addEventListener('focus', onFocus)
+    return () => {
+      window.removeEventListener('blur', onBlur)
+      window.removeEventListener('focus', onFocus)
+    }
+  }, [])
+
+  React.useEffect(() => {
+    const id = window.setInterval(() => {
+      setCatBlink(true)
+      window.setTimeout(() => setCatBlink(false), 160)
+    }, 4800)
+    return () => window.clearInterval(id)
+  }, [])
+
+  // 彩虹猫的 2 帧交替。
+  React.useEffect(() => {
+    if (!nyan) return
+    const id = window.setInterval(() => setNyanFrame((value) => (value + 1) % NYAN_FRAMES.length), 140)
+    return () => window.clearInterval(id)
+  }, [nyan])
+
+  // 书架装载时的盲文 spinner，让等待也像终端在跑。
+  React.useEffect(() => {
+    if (posts !== null) return
+    const id = window.setInterval(() => setSpinFrame((value) => (value + 1) % SPIN_FRAMES.length), 90)
+    return () => window.clearInterval(id)
+  }, [posts])
+
+  // 占卜结果逐字敲出；减弱动效时直接给完整标题。
+  React.useEffect(() => {
+    if (!fortune) { setTypedTitle(''); return }
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setTypedTitle(fortune.title)
+      return
+    }
+    setTypedTitle('')
+    let index = 0
+    const timer = window.setInterval(() => {
+      index += 2
+      setTypedTitle(fortune.title.slice(0, index))
+      if (index >= fortune.title.length) window.clearInterval(timer)
+    }, 22)
+    return () => window.clearInterval(timer)
+  }, [fortune])
+
+  // 喂鱼：猫先走过去，再低头吃掉。
+  React.useEffect(() => {
+    if (!fish) return
+    setCatX(Math.max(12, Math.min(82, fish.x - 4)))
+    setCatMood('walk')
+    const arrive = window.setTimeout(() => {
+      setCatMood('purr')
+      setPetCount((value) => value + 1)
+      setBubble('nom.')
+    }, 2300)
+    const settle = window.setTimeout(() => {
+      setFish(null)
+      setCatMood('idle')
+      setBubble('')
+    }, 4200)
+    return () => {
+      window.clearTimeout(arrive)
+      window.clearTimeout(settle)
+    }
+  }, [fish])
+
+  // 命令面板：打开时聚焦搜索框，移动选项时保持可见。
+  React.useEffect(() => {
+    if (!paletteOpen) return
+    const id = window.setTimeout(() => paletteRef.current?.focus(), 40)
+    return () => window.clearTimeout(id)
+  }, [paletteOpen])
+
+  React.useEffect(() => {
+    if (!paletteOpen) return
+    paletteListRef.current?.querySelector<HTMLElement>('.is-active')?.scrollIntoView({ block: 'nearest' })
+  }, [paletteOpen, paletteIndex, paletteQuery])
+
+  // 全局快捷键：⌘/Ctrl+K 命令面板，Alt+1..4 切面板。
+  React.useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setLibraryVideo(null)
+        return
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setPaletteOpen((value) => !value)
+        setPaletteQuery('')
+        setPaletteIndex(0)
+        return
+      }
+      if (event.altKey && !event.metaKey && !event.ctrlKey && ['1', '2', '3', '4', '5'].includes(event.key)) {
+        event.preventDefault()
+        const next = TABS[Number(event.key) - 1]
+        if (next) setTab(next)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  React.useEffect(() => () => {
+    if (saveTimer.current) window.clearTimeout(saveTimer.current)
+    if (fortuneTimer.current) window.clearTimeout(fortuneTimer.current)
+    if (petTimer.current) window.clearTimeout(petTimer.current)
+    if (bubbleTimer.current) window.clearTimeout(bubbleTimer.current)
+    if (pulseTimer.current) window.clearTimeout(pulseTimer.current)
+    if (faceTimer.current) window.clearTimeout(faceTimer.current)
+    if (nyanTimer.current) window.clearTimeout(nyanTimer.current)
+    if (trainTimer.current) window.clearTimeout(trainTimer.current)
+    for (const id of heartTimers.current) window.clearTimeout(id)
+    const audio = audioRef.current
+    audioRef.current = null
+    if (audio) void audio.ctx.close().catch(() => { /* 已关闭 */ })
+  }, [])
+
+  const books = React.useMemo<CabinBook[]>(() => {
+    if (!posts) return []
+    const explicit = collectionsToGroups(collections, posts)
+    if (explicit.length > 0) {
+      return explicit.slice(0, 8).map((group) => ({
+        id: group.slug,
+        name: group.name,
+        description: group.description,
+        posts: group.posts,
+        hue: hashHue(group.name),
+      }))
+    }
+    // 没有显式合集时，用文章分类临时充当书架；未分类放最后。
+    const uncategorized = t('cabin.uncategorized')
+    const byCategory = new Map<string, PostData[]>()
+    for (const post of posts) {
+      const categories = post.categories.length > 0 ? post.categories : [uncategorized]
+      for (const category of categories) {
+        const list = byCategory.get(category) ?? []
+        list.push(post)
+        byCategory.set(category, list)
+      }
+    }
+    return [...byCategory.entries()]
+      .sort((a, b) => {
+        const aMisc = a[0] === uncategorized ? 1 : 0
+        const bMisc = b[0] === uncategorized ? 1 : 0
+        return aMisc - bMisc || b[1].length - a[1].length
+      })
+      .slice(0, 8)
+      .map(([name, list]) => ({ id: name, name, posts: list, hue: hashHue(name) }))
+  }, [posts, collections, t])
+
+  const selectedIndex = books.length === 0 ? 0 : Math.min(selected, books.length - 1)
+  const selectedBook = books[selectedIndex] ?? null
+
+  const cyclePhase = () => {
+    setPhase((current) => PHASES[(PHASES.indexOf(current) + 1) % PHASES.length] ?? 'night')
+  }
+  const cycleWeather = () => {
+    setWeather((current) => WEATHERS[(WEATHERS.indexOf(current) + 1) % WEATHERS.length] ?? 'clear')
+  }
+
+  const rollFortune = () => {
+    if (!posts || posts.length === 0) return
+    setTab('fortune')
+    if (fortuneTimer.current) window.clearTimeout(fortuneTimer.current)
+    setFortune(null)
+    setRolling(true)
+    fortuneTimer.current = window.setTimeout(() => {
+      setFortune(posts[Math.floor(Math.random() * posts.length)] ?? null)
+      setRolling(false)
+    }, 620)
+  }
+
+  const petCat = () => {
+    const now = Date.now()
+    lastActivity.current = now
+    setFace(null)
+    if (now - pokeAt.current < 1400) pokeCount.current += 1
+    else pokeCount.current = 1
+    pokeAt.current = now
+    if (pokeCount.current >= 5) {
+      pokeCount.current = 0
+      setPurring(false)
+      setCatMood('idle')
+      setFace('cry')
+      setBubble('; ;')
+      buzz([10, 30, 10])
+      if (petTimer.current) window.clearTimeout(petTimer.current)
+      if (bubbleTimer.current) window.clearTimeout(bubbleTimer.current)
+      bubbleTimer.current = window.setTimeout(() => setBubble(''), 2200)
+      if (faceTimer.current) window.clearTimeout(faceTimer.current)
+      faceTimer.current = window.setTimeout(() => setFace(null), 2200)
+      return
+    }
+    buzz(16)
+    setFace('poke')
+    if (faceTimer.current) window.clearTimeout(faceTimer.current)
+    faceTimer.current = window.setTimeout(() => setFace(null), 520)
+    setPurring(true)
+    setCatMood('purr')
+    setPetCount((value) => value + 1)
+    setBubble(CAT_LINES[Math.floor(Math.random() * CAT_LINES.length)] ?? 'purr.')
+    if (bubbleTimer.current) window.clearTimeout(bubbleTimer.current)
+    bubbleTimer.current = window.setTimeout(() => setBubble(''), 1900)
+    const batch = [0, 1, 2].map(() => {
+      const id = ++heartSeq.current
+      const dx = (Math.random() * 2 - 1) * 22
+      heartTimers.current.push(window.setTimeout(() => {
+        setHearts((current) => current.filter((heart) => heart.id !== id))
+      }, 1100))
+      return { id, dx }
+    })
+    setHearts((current) => [...current.slice(-6), ...batch])
+    if (petTimer.current) window.clearTimeout(petTimer.current)
+    petTimer.current = window.setTimeout(() => {
+      setPurring(false)
+      setCatMood('idle')
+    }, 2400)
+  }
+
+  const saveNote = React.useCallback((value: string) => {
+    try { localStorage.setItem(NOTE_KEY, value) } catch { /* 隐私模式忽略 */ }
+    setNoteSaved(true)
+  }, [])
+
+  const updateNote = (value: string) => {
+    setNote(value)
+    setNoteSaved(false)
+    if (saveTimer.current) window.clearTimeout(saveTimer.current)
+    saveTimer.current = window.setTimeout(() => saveNote(value), 400)
+  }
+
+  // ── 环境音：WebAudio 生成的低频风声 + 轻垫音，必须在用户手势里启动 ──
+  const toggleSound = async () => {
+    const audio = audioRef.current
+    if (sound && audio) {
+      audio.master.gain.cancelScheduledValues(audio.ctx.currentTime)
+      audio.master.gain.setTargetAtTime(0, audio.ctx.currentTime, 0.12)
+      setSound(false)
+      return
+    }
+    try {
+      let current = audioRef.current
+      if (!current) {
+        const Ctor = window.AudioContext
+        if (!Ctor) return
+        const ctx = new Ctor()
+        const buffer = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 2), ctx.sampleRate)
+        const data = buffer.getChannelData(0)
+        let last = 0
+        for (let i = 0; i < data.length; i += 1) {
+          last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02
+          data[i] = last * 3.2
+        }
+        const noise = ctx.createBufferSource()
+        noise.buffer = buffer
+        noise.loop = true
+        const filter = ctx.createBiquadFilter()
+        filter.type = 'lowpass'
+        filter.frequency.value = 480
+        filter.Q.value = 0.7
+        const noiseGain = ctx.createGain()
+        noiseGain.gain.value = 0.3
+        noise.connect(filter)
+        filter.connect(noiseGain)
+
+        const padGain = ctx.createGain()
+        padGain.gain.value = 0.05
+        const oscillatorA = ctx.createOscillator()
+        oscillatorA.type = 'sine'
+        oscillatorA.frequency.value = 110
+        const oscillatorB = ctx.createOscillator()
+        oscillatorB.type = 'sine'
+        oscillatorB.frequency.value = 164.81
+        oscillatorA.connect(padGain)
+        oscillatorB.connect(padGain)
+
+        const master = ctx.createGain()
+        master.gain.value = 0
+        noiseGain.connect(master)
+        padGain.connect(master)
+        master.connect(ctx.destination)
+
+        noise.start()
+        oscillatorA.start()
+        oscillatorB.start()
+        current = { ctx, master }
+        audioRef.current = current
+      }
+      await current.ctx.resume()
+      current.master.gain.cancelScheduledValues(current.ctx.currentTime)
+      current.master.gain.setTargetAtTime(0.14, current.ctx.currentTime, 0.4)
+      setSound(true)
+    } catch {
+      setSound(false)
+    }
+  }
+
+  // ── 终端手感：震动、边框闪一下、光标移动与命令补全 ──
+  const buzz = (duration: number | number[] = 8) => {
+    try { navigator.vibrate?.(duration) } catch { /* 设备不支持震动 */ }
+  }
+
+  const sendPulse = () => {
+    setPulse(true)
+    if (pulseTimer.current) window.clearTimeout(pulseTimer.current)
+    pulseTimer.current = window.setTimeout(() => setPulse(false), 220)
+  }
+
+  const historyStep = (direction: -1 | 1) => {
+    inputRef.current?.focus()
+    if (history.length === 0) return
+    if (direction < 0) {
+      const next = histIndex < 0 ? history.length - 1 : Math.max(0, histIndex - 1)
+      setHistIndex(next)
+      setInput(history[next] ?? '')
+      return
+    }
+    if (histIndex < 0) return
+    const next = histIndex + 1
+    if (next >= history.length) {
+      setHistIndex(-1)
+      setInput('')
+    } else {
+      setHistIndex(next)
+      setInput(history[next] ?? '')
+    }
+  }
+
+  const completeCommand = () => {
+    const prefix = input.trim()
+    const hit = COMMANDS.find((command) => command.startsWith(prefix) && command !== prefix)
+    if (hit) {
+      setInput(`${hit} `)
+      inputRef.current?.focus()
+    }
+  }
+
+  const insertAtCursor = (text: string) => {
+    const element = inputRef.current
+    if (!element) {
+      setInput(input + text)
+      return
+    }
+    const start = element.selectionStart ?? input.length
+    const end = element.selectionEnd ?? start
+    const next = input.slice(0, start) + text + input.slice(end)
+    setInput(next)
+    window.requestAnimationFrame(() => {
+      element.focus()
+      const caret = start + text.length
+      element.setSelectionRange(caret, caret)
+    })
+  }
+
+  const nudgeCaret = (delta: number) => {
+    const element = inputRef.current
+    if (!element) return
+    element.focus()
+    const caret = Math.max(0, Math.min(input.length, (element.selectionStart ?? input.length) + delta))
+    element.setSelectionRange(caret, caret)
+  }
+
+  const moveCaret = (edge: 'home' | 'end') => {
+    const element = inputRef.current
+    if (!element) return
+    element.focus()
+    const caret = edge === 'home' ? 0 : input.length
+    element.setSelectionRange(caret, caret)
+  }
+
+  const focusPrompt = (event: React.MouseEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement
+    if (target.closest('a,button,input,textarea,select')) return
+    inputRef.current?.focus()
+  }
+
+  // 左右滑动切换面板，像终端软件里滑动切换会话。
+  const onTermTouchStart = (event: React.TouchEvent<HTMLDivElement>) => {
+    const touch = event.touches[0]
+    if (touch) touchStart.current = { x: touch.clientX, y: touch.clientY }
+  }
+
+  const onTermTouchEnd = (event: React.TouchEvent<HTMLDivElement>) => {
+    const start = touchStart.current
+    touchStart.current = null
+    if (!start) return
+    const touch = event.changedTouches[0]
+    if (!touch) return
+    const dx = touch.clientX - start.x
+    const dy = touch.clientY - start.y
+    if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.4) return
+    const index = TABS.indexOf(tab)
+    const next = dx < 0
+      ? (index + 1) % TABS.length
+      : (index - 1 + TABS.length) % TABS.length
+    const target = TABS[next]
+    if (target) {
+      setTab(target)
+      buzz(6)
+    }
+  }
+
+  const runCommand = (raw: string) => {
+    const line = raw.trim()
+    if (!line) return
+    lastActivity.current = Date.now()
+    setFace((current) => (current === 'sad' ? null : current))
+    buzz(6)
+    sendPulse()
+    setHistory((current) => [...current, line].slice(-50))
+    setHistIndex(-1)
+    setInput('')
+    const parts = line.split(/\s+/)
+    const cmd = (parts[0] ?? '').toLowerCase()
+    const arg = parts.slice(1).join(' ').toLowerCase()
+    const say = (...lines: string[]) => setOut(lines.slice(0, 16))
+
+    switch (cmd) {
+      case 'help':
+        say(
+          'commands:',
+          '  ls ................ list collections',
+          '  open <n|name> ...... open a collection',
+          '  fortune ............ let the crystal ball pick',
+          '  pet | cat .......... pet miso',
+          '  cat --faces ........ kaomoji moods',
+          '  game ............... loaf run mini-game',
+          '  feed ............... drop a fish for miso',
+          '  note [text] ........ scratchpad / append',
+          '  weather | time ..... cycle ambience',
+          '  lamp | sound ...... toggle the room',
+          '  crt ................ toggle scanlines',
+          '  nyan | matrix ...... rainbow cat / digital rain',
+          '  sl | cowsay ........ linux classics',
+          '  library ............ open the OSCA shelf',
+          '  neofetch ........... system info',
+          '  ⌘K ................. command palette',
+        )
+        break
+      case 'ls': {
+        if (books.length === 0) { say('no collections found.'); break }
+        say(...books.map((book, index) => `  ${String(index + 1).padStart(2, '0')}  ${book.name}  ·  ${book.posts.length} posts`))
+        break
+      }
+      case 'open': {
+        if (books.length === 0) { say('no collections found.'); break }
+        const index = Number(arg)
+        const hit = Number.isFinite(index) && index > 0
+          ? books[index - 1]
+          : books.find((book) => book.name.toLowerCase().includes(arg) || book.id.toLowerCase().includes(arg))
+        if (!hit) { say(`open: '${arg}' not found. try ls.`); break }
+        setSelected(books.indexOf(hit))
+        setTab('books')
+        say(`open ${hit.name} — ${hit.posts.length} posts`)
+        break
+      }
+      case 'books':
+        setTab('books')
+        say('switched to books.')
+        break
+      case 'library':
+      case 'lib':
+        setTab('library')
+        say('opened ~/cabin/library')
+        break
+      case 'fortune':
+        rollFortune()
+        say('$ fortune --from ~/cabin/books')
+        break
+      case 'weather': {
+        if (WEATHERS.includes(arg as Weather)) {
+          setWeather(arg as Weather)
+          say(`weather set to ${arg}.`)
+        } else {
+          cycleWeather()
+          say('weather cycled. use: weather clear|rain|snow')
+        }
+        break
+      }
+      case 'time': {
+        if (PHASES.includes(arg as Phase)) {
+          setPhase(arg as Phase)
+          say(`time set to ${arg}.`)
+        } else {
+          cyclePhase()
+          say('time cycled. use: time dawn|day|dusk|night')
+        }
+        break
+      }
+      case 'lamp':
+        setLamp((value) => !value)
+        say(`lamp ${lamp ? 'off' : 'on'}.`)
+        break
+
+      case 'sound':
+        void toggleSound()
+        say(`ambience ${sound ? 'off' : 'on'}.`)
+        break
+      case 'crt':
+        setCrt((value) => !value)
+        say(`scanlines ${crt ? 'off' : 'on'}.`)
+        break
+      case 'zen':
+      case 'full':
+      case 'panorama':
+        setZen((value) => !value)
+        say(`focus mode ${zen ? 'off' : 'on'}.`)
+        break
+      case 'owo':
+      case 'qwq':
+        setFace('owo')
+        setBubble('OwO')
+        buzz(10)
+        say('OwO')
+        if (faceTimer.current) window.clearTimeout(faceTimer.current)
+        faceTimer.current = window.setTimeout(() => setFace(null), 1600)
+        if (bubbleTimer.current) window.clearTimeout(bubbleTimer.current)
+        bubbleTimer.current = window.setTimeout(() => setBubble(''), 1600)
+        break
+      case 'debug':
+        setDebug((value) => !value)
+        say(`debug ${debug ? 'off' : 'on'}.`)
+        break
+      case 'game':
+        setGameOpen(true)
+        say('loading ~/cabin/loaf-run ...')
+        break
+      case 'nyan':
+        if (nyan) {
+          setNyan(false)
+          say('nyan cat went home.')
+          break
+        }
+        setNyan(true)
+        setNyanFrame(0)
+        setFace('owo')
+        setBubble('nyaaaa!')
+        buzz([8, 20, 8])
+        say('nyan nyan nyan nyan nyan')
+        if (faceTimer.current) window.clearTimeout(faceTimer.current)
+        faceTimer.current = window.setTimeout(() => setFace(null), 1800)
+        if (bubbleTimer.current) window.clearTimeout(bubbleTimer.current)
+        bubbleTimer.current = window.setTimeout(() => setBubble(''), 1800)
+        if (nyanTimer.current) window.clearTimeout(nyanTimer.current)
+        nyanTimer.current = window.setTimeout(() => setNyan(false), 12000)
+        break
+      case 'matrix':
+        setMatrix((value) => !value)
+        say(`matrix ${matrix ? 'off' : 'on'}.`)
+        break
+      case 'sl':
+        setTrain(true)
+        say('sl: you probably meant ls. the train is already late.')
+        if (trainTimer.current) window.clearTimeout(trainTimer.current)
+        trainTimer.current = window.setTimeout(() => setTrain(false), 6000)
+        break
+      case 'cowsay': {
+        const text = parts.slice(1).join(' ') || 'moo. type help if you are lost.'
+        const bar = '_'.repeat(Math.min(text.length, 40) + 2)
+        say(
+          ` ${bar}`,
+          `< ${text} >`,
+          ` ${'-'.repeat(Math.min(text.length, 40) + 2)}`,
+          '        \\   ^__^',
+          '         \\  (oo)\\_______',
+          '            (__)\\       )\\/\\',
+          '                ||----w |',
+          '                ||     ||',
+        )
+        break
+      }
+      case 'note':
+        if (arg) {
+          const next = note ? `${note}\n${parts.slice(1).join(' ')}` : parts.slice(1).join(' ')
+          updateNote(next)
+          setTab('note')
+          say('note appended.')
+        } else {
+          setTab('note')
+          say('opened ~/cabin/notes/today.md')
+        }
+        break
+      case 'pet':
+      case 'cat':
+        if (parts[1] === '--faces') {
+          say('idle  (=^･ω･^=)\nsleep (=－ω－=)\npurr  (=^ω^=)\nowo   (=OωO=)\ncry   (=；ω；=)')
+          break
+        }
+        petCat()
+        say('miso purrs.')
+        break
+      case 'feed': {
+        setFish({ id: Date.now(), x: 18 + Math.random() * 64 })
+        setBubble('...?')
+        say('dropped a fish on the floor.')
+        break
+      }
+      case 'neofetch':
+        say(
+          '   /\\_/\\    visitor@syntax-garden',
+          '  ( o.o )   OS      Syntax Garden / Workers',
+          '   > ^ <    shell   miso-sh 1.1',
+          `  /|   |\\   books   ${books.length} collections`,
+          `             posts   ${posts?.length ?? 0}`,
+          `             mood    ${purring ? 'purring' : catMood}`,
+        )
+        break
+      case 'clear':
+        setOut([])
+        break
+      case 'reset':
+        setTab('books')
+        setSelected(0)
+        setOut(['view reset.'])
+        break
+      case 'whoami':
+        say('visitor@admin-preview — keeper of the cabin.')
+        break
+      case 'sudo':
+        say('visitor is not in the sudoers file.', 'this incident has been reported to miso.')
+        break
+      case 'exit':
+        say('nice try. the cat is staying.')
+        break
+      default:
+        say(`command not found: ${cmd}`, 'type help to see what lives here.')
+    }
+    inputRef.current?.focus()
+  }
+
+  const onPromptKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    // 粘滞修饰键：CTRL / ALT 点亮后，下一个按键按终端快捷键处理。
+    if (stickyMod !== 'none') {
+      const key = event.key.toLowerCase()
+      let consumed = false
+      if (stickyMod === 'ctrl') {
+        if (key === 'k') {
+          event.preventDefault()
+          setPaletteOpen(true)
+          setPaletteQuery('')
+          setPaletteIndex(0)
+          consumed = true
+        } else if (key === 'u' || key === 'c') {
+          event.preventDefault()
+          setInput('')
+          consumed = true
+        } else if (key === 'l') {
+          event.preventDefault()
+          setOut([])
+          consumed = true
+        }
+      } else if (stickyMod === 'alt' && ['1', '2', '3', '4', '5'].includes(key)) {
+        event.preventDefault()
+        const target = TABS[Number(key) - 1]
+        if (target) setTab(target)
+        consumed = true
+      }
+      setStickyMod('none')
+      if (consumed) return
+    }
+    if (event.key === 'Escape') { setInput(''); return }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'u') {
+      event.preventDefault()
+      setInput('')
+      return
+    }
+    if (event.key === 'Tab') {
+      event.preventDefault()
+      completeCommand()
+      return
+    }
+    if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      historyStep(-1)
+      return
+    }
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      historyStep(1)
+    }
+  }
+
+  const activeMood: CatMood = face ?? (purring ? 'purr' : catMood)
+  const catFace = activeMood === 'idle' && catBlink ? '(=－ω－=)' : CAT_FACE[activeMood]
+  const petEmoji = activeMood === 'sleep' ? 'zZ'
+    : activeMood === 'purr' ? '♥'
+      : activeMood === 'poke' ? '!'
+        : activeMood === 'cry' ? '; ;'
+          : ''
+  const purrLevel = Math.min(100, 18 + petCount * 11)
+  const moodLevel = Math.min(100, 52 + petCount * 6)
+  const noteLines = Math.max(note.split('\n').length, 12)
+  const ghost = input && !input.includes(' ')
+    ? COMMANDS.find((command) => command.startsWith(input.trim()) && command !== input.trim())
+    : undefined
+
+  const paletteEntries: PaletteEntry[] = [
+    { group: 'view', label: 'books', hint: '0', run: () => setTab('books') },
+    { group: 'view', label: 'library', hint: '1', run: () => setTab('library') },
+    { group: 'view', label: 'pet miso', hint: '2', run: () => setTab('pet') },
+    { group: 'view', label: 'fortune', hint: '3', run: () => rollFortune() },
+    { group: 'view', label: 'note', hint: '4', run: () => setTab('note') },
+    { group: 'action', label: 'ls', hint: 'list collections', run: () => runCommand('ls') },
+    { group: 'action', label: 'open 1', hint: 'first collection', run: () => runCommand('open 1') },
+    { group: 'action', label: 'fortune', hint: 'draw a post', run: () => runCommand('fortune') },
+    { group: 'action', label: 'pet', hint: 'pet miso', run: () => runCommand('pet') },
+    { group: 'action', label: 'feed', hint: 'drop a fish', run: () => runCommand('feed') },
+    { group: 'action', label: 'owo', hint: 'say hi to miso', run: () => runCommand('owo') },
+    { group: 'action', label: 'debug', hint: 'inspect state', run: () => runCommand('debug') },
+    { group: 'fun', label: 'loaf run', hint: 'mini-game', run: () => runCommand('game') },
+    { group: 'fun', label: 'nyan cat', hint: 'rainbow cat', run: () => runCommand('nyan') },
+    { group: 'fun', label: 'matrix', hint: 'digital rain', run: () => runCommand('matrix') },
+    { group: 'fun', label: 'sl', hint: 'a train passes', run: () => runCommand('sl') },
+    { group: 'fun', label: 'cowsay', hint: 'wisdom from a cow', run: () => runCommand('cowsay') },
+    { group: 'action', label: 'note', hint: 'scratchpad', run: () => runCommand('note') },
+    { group: 'action', label: 'neofetch', hint: 'system info', run: () => runCommand('neofetch') },
+    { group: 'action', label: 'weather', hint: 'cycle', run: () => runCommand('weather') },
+    { group: 'action', label: 'time', hint: 'cycle', run: () => runCommand('time') },
+    { group: 'action', label: 'lamp', hint: 'toggle', run: () => runCommand('lamp') },
+
+    { group: 'action', label: 'sound', hint: 'toggle', run: () => runCommand('sound') },
+    { group: 'action', label: 'crt', hint: 'toggle scanlines', run: () => runCommand('crt') },
+    { group: 'action', label: 'zen', hint: 'focus mode', run: () => runCommand('zen') },
+    { group: 'action', label: 'reset', hint: 'reset view', run: () => runCommand('reset') },
+    ...books.map((book, index) => ({
+      group: 'collection',
+      label: book.name,
+      hint: `open ${index + 1}`,
+      run: () => {
+        setSelected(index)
+        setTab('books')
+        setOut([`open ${book.name} — ${book.posts.length} posts`])
+      },
+    })),
+  ]
+  const paletteMatches = paletteQuery.trim()
+    ? paletteEntries.filter((entry) => `${entry.group} ${entry.label} ${entry.hint}`.toLowerCase().includes(paletteQuery.trim().toLowerCase()))
+    : paletteEntries
+  const activePaletteIndex = Math.min(paletteIndex, Math.max(0, paletteMatches.length - 1))
+  const libraryCourse = OPEN_LIBRARY.courses.find((course) => course.id === libraryCourseId) ?? OPEN_LIBRARY.courses[0]
+  const libraryQueryNorm = libraryQuery.trim().toLowerCase()
+  const libraryResults = libraryQueryNorm
+    ? OPEN_LIBRARY.courses.flatMap((course) =>
+        course.videos
+          .filter((video) => `${video.num} ${video.title} ${course.name} ${course.short ?? ''}`.toLowerCase().includes(libraryQueryNorm))
+          .map((video) => ({ course, video })),
+      ).slice(0, 200)
+    : libraryCourse
+      ? libraryCourse.videos.map((video) => ({ course: libraryCourse, video }))
+      : []
+
+  const closePalette = () => {
+    setPaletteOpen(false)
+    setPaletteQuery('')
+    setPaletteIndex(0)
+    window.setTimeout(() => inputRef.current?.focus(), 40)
+  }
+
+  const choosePalette = (entry: PaletteEntry) => {
+    setPaletteOpen(false)
+    setPaletteQuery('')
+    setPaletteIndex(0)
+    entry.run()
+  }
+
+  const onPaletteKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Escape') { event.preventDefault(); closePalette(); return }
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      setPaletteIndex(paletteMatches.length === 0 ? 0 : (activePaletteIndex + 1) % paletteMatches.length)
+      return
+    }
+    if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      setPaletteIndex(paletteMatches.length === 0 ? 0 : (activePaletteIndex - 1 + paletteMatches.length) % paletteMatches.length)
+      return
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      const entry = paletteMatches[activePaletteIndex]
+      if (entry) choosePalette(entry)
+    }
+  }
+
+  return (
+    <div className={`cabin-page cabin-tui phase-${phase}${lamp ? '' : ' lamp-off'}${crt ? '' : ' crt-off'}${zen ? ' zen' : ''}${debug ? ' debug' : ''}${nyan ? ' nyan-on' : ''}${pulse ? ' is-pulse' : ''}${paletteOpen ? ' palette-open' : ''}`}>
+      <header className="cabin-head">
+        <div>
+          <span className="cabin-badge"><Sparkles size={12} />{t('cabin.badge')}</span>
+          <h1>{t('cabin.title')}</h1>
+          <p>{t('cabin.intro')}</p>
+        </div>
+      </header>
+
+      <div
+        className="cabin-term"
+        role="region"
+        aria-label={t('cabin.room.aria')}
+      >
+        <div className="cabin-term-bar">
+          <span className="cabin-term-dots" aria-hidden="true"><i /><i /><i /></span>
+          <span className="cabin-term-title">visitor@syntax-garden: ~/cabin</span>
+          <span className="cabin-term-actions">
+            <button
+              type="button"
+              className="cabin-term-kbd"
+              onClick={() => { setPaletteOpen(true); setPaletteQuery(''); setPaletteIndex(0) }}
+              aria-label={t('cabin.tui.palette.open')}
+              title={t('cabin.tui.palette.open')}
+            >
+              <span aria-hidden="true">⌘</span>K
+            </button>
+            <button
+              type="button"
+              className="cabin-term-kbd"
+              onClick={() => setZen((value) => !value)}
+              aria-label={t('cabin.tui.zen')}
+              title={t('cabin.tui.zen')}
+            >
+              {zen ? '⤡' : '⛶'}
+            </button>
+          </span>
+          <span className="cabin-term-chip">bash</span>
+        </div>
+
+        <div className="cabin-term-tabs" role="tablist" aria-label={t('cabin.toolbar')}>
+          {TABS.map((item, index) => (
+            <button
+              key={item}
+              type="button"
+              role="tab"
+              aria-selected={tab === item}
+              className={`cabin-term-tab${tab === item ? ' is-active' : ''}`}
+              onClick={() => { setTab(item); inputRef.current?.focus() }}
+            >
+              <span className="cabin-term-tab-index">{index}</span>
+              {t(`cabin.tui.${item}`)}
+              {item === 'note' && note && <span className="cabin-term-tab-dirty">*</span>}
+            </button>
+          ))}
+          <span className="cabin-term-tab-fill" />
+          <span className="cabin-term-tab-clock" aria-hidden="true">{clock}</span>
+        </div>
+
+        {!bootDone ? (
+          <div className="cabin-term-boot" onClick={() => setBootDone(true)} role="presentation">
+            <div className="cabin-term-boot-lines" aria-live="polite">
+              {BOOT_LINES.slice(0, bootStep + 1).map((line) => (
+                <p key={line} className={line.startsWith('$') ? 'is-cmd' : ''}>{line}</p>
+              ))}
+              <span className="cabin-term-caret is-boot" aria-hidden="true">▊</span>
+            </div>
+            <button type="button" className="cabin-term-skip" onClick={() => setBootDone(true)}>skip</button>
+          </div>
+        ) : (
+          <div
+            className="cabin-term-body"
+            onMouseDown={focusPrompt}
+            onTouchStart={onTermTouchStart}
+            onTouchEnd={onTermTouchEnd}
+          >
+            <aside className="cabin-term-rail" aria-label={t('cabin.tui.explorer')}>
+              <div className="cabin-rail-head">{t('cabin.tui.explorer')}</div>
+              <div className="cabin-rail-tree">
+                <div className="cabin-rail-root">▾ CABIN</div>
+                <button
+                  type="button"
+                  className={`cabin-rail-item${tab === 'library' ? ' is-active' : ''}`}
+                  onClick={() => { setTab('library'); inputRef.current?.focus() }}
+                >
+                  <span className="cabin-rail-glyph">▸</span>
+                  <span className="cabin-rail-name">library/</span>
+                  <span className="cabin-rail-count">{OPEN_LIBRARY.stats.videos}</span>
+                </button>
+                {books.map((book, index) => (
+                  <button
+                    key={book.id}
+                    type="button"
+                    className={`cabin-rail-item${tab === 'books' && index === selectedIndex ? ' is-active' : ''}`}
+                    onClick={() => { setSelected(index); setTab('books'); inputRef.current?.focus() }}
+                  >
+                    <span className="cabin-rail-glyph" style={{ color: `hsl(${book.hue} 62% 64%)` }}>▸</span>
+                    <span className="cabin-rail-name">{book.name}</span>
+                    <span className="cabin-rail-count">{book.posts.length}</span>
+                  </button>
+                ))}
+                {books.length === 0 && <p className="cabin-rail-empty">{posts === null ? t('cabin.loading') : t('cabin.empty')}</p>}
+
+                <div className="cabin-rail-root">▾ SYSTEM</div>
+                <button type="button" className={`cabin-rail-item is-toggle${lamp ? ' on' : ''}`} onClick={() => setLamp((value) => !value)}>
+                  <span className="cabin-rail-box">{lamp ? '■' : '□'}</span>
+                  <span className="cabin-rail-name">{t('cabin.lamp.short')}</span>
+                  <span className="cabin-rail-count">{lamp ? 'on' : 'off'}</span>
+                </button>
+                <button type="button" className={`cabin-rail-item is-toggle${sound ? ' on' : ''}`} onClick={() => void toggleSound()}>
+                  <span className="cabin-rail-box">{sound ? '■' : '□'}</span>
+                  <span className="cabin-rail-name">{t('cabin.tui.sound')}</span>
+                  <span className="cabin-rail-count">{sound ? 'on' : 'off'}</span>
+                </button>
+                <button type="button" className="cabin-rail-item is-toggle" onClick={cyclePhase}>
+                  <span className="cabin-rail-box">◐</span>
+                  <span className="cabin-rail-name">{t('cabin.tui.time')}</span>
+                  <span className="cabin-rail-count">{t(`cabin.phase.${phase}`)}</span>
+                </button>
+                <button type="button" className="cabin-rail-item is-toggle" onClick={cycleWeather}>
+                  <span className="cabin-rail-box">☂</span>
+                  <span className="cabin-rail-name">{t('cabin.tui.weather')}</span>
+                  <span className="cabin-rail-count">{t(`cabin.weather.${weather}`)}</span>
+                </button>
+
+                <div className="cabin-rail-root">▾ FUN</div>
+                <button type="button" className="cabin-rail-item is-toggle" onClick={() => runCommand('game')}>
+                  <span className="cabin-rail-box">▶</span>
+                  <span className="cabin-rail-name">loaf run</span>
+                  <span className="cabin-rail-count">game</span>
+                </button>
+                <button type="button" className={`cabin-rail-item is-toggle${nyan ? ' on' : ''}`} onClick={() => runCommand('nyan')}>
+                  <span className="cabin-rail-box">{nyan ? '■' : '□'}</span>
+                  <span className="cabin-rail-name">nyan cat</span>
+                  <span className="cabin-rail-count">{nyan ? 'on' : 'off'}</span>
+                </button>
+                <button type="button" className={`cabin-rail-item is-toggle${matrix ? ' on' : ''}`} onClick={() => runCommand('matrix')}>
+                  <span className="cabin-rail-box">{matrix ? '■' : '□'}</span>
+                  <span className="cabin-rail-name">matrix</span>
+                  <span className="cabin-rail-count">{matrix ? 'on' : 'off'}</span>
+                </button>
+                <button type="button" className="cabin-rail-item is-toggle" onClick={() => runCommand('sl')}>
+                  <span className="cabin-rail-box">▸</span>
+                  <span className="cabin-rail-name">sl</span>
+                  <span className="cabin-rail-count">train</span>
+                </button>
+              </div>
+
+              <div className={`cabin-term-sky phase-${phase} weather-${weather}`} aria-hidden="true">
+                <span className="cabin-sky-label">{t(`cabin.phase.${phase}`)} · {t(`cabin.weather.${weather}`)}</span>
+                {weather === 'clear' && (phase === 'night' || phase === 'dusk') && SKY_STARS.map((star, index) => (
+                  <i key={index} className="cabin-sky-star" style={{ left: star.left, top: star.top, animationDelay: star.delay }} />
+                ))}
+                {weather === 'clear' && phase !== 'night' && phase !== 'dusk' && (
+                  <span className={`cabin-sky-sun${phase === 'dawn' ? ' is-low' : ''}`} />
+                )}
+                {weather !== 'clear' && Array.from({ length: 18 }, (_, index) => (
+                  <i
+                    key={index}
+                    className="cabin-sky-drop"
+                    style={{
+                      left: `${(index * 29 + 7) % 94 + 3}%`,
+                      animationDelay: `${(index % 6) * 0.17}s`,
+                      animationDuration: `${0.9 + (index % 4) * 0.15}s`,
+                    }}
+                  >
+                    {weather === 'snow' ? '·' : '|'}
+                  </i>
+                ))}
+                {lamp && <span className="cabin-sky-lamp" />}
+              </div>
+            </aside>
+
+            <section key={tab} className="cabin-term-main" role="tabpanel" aria-label={t(`cabin.tui.${tab}`)}>
+              {tab === 'books' && (
+                <div className="cabin-term-pane">
+                  <div className="cabin-pane-head">
+                    <span className="cabin-pane-path">~/cabin/books/{selectedBook?.id ?? ''}</span>
+                    <span className="cabin-pane-meta">
+                      {failed ? t('cabin.fail') : posts === null ? t('cabin.loading') : t('cabin.posts', { n: selectedBook?.posts.length ?? 0 })}
+                    </span>
+                  </div>
+                  <div className="cabin-pane-cols">
+                    <div className="cabin-pane-list">
+                      {posts === null && (
+                        <p className="cabin-pane-empty is-loading">
+                          <span className="cabin-braille" aria-hidden="true">{SPIN_FRAMES[spinFrame]}</span> {t('cabin.loading')}
+                        </p>
+                      )}
+                      {books.map((book, index) => (
+                        <button
+                          key={book.id}
+                          type="button"
+                          className={`cabin-book-row${index === selectedIndex ? ' is-active' : ''}`}
+                          onClick={() => { setSelected(index); inputRef.current?.focus() }}
+                        >
+                          <span className="cabin-book-idx">{String(index + 1).padStart(2, '0')}</span>
+                          <span className="cabin-book-dot" style={{ background: `hsl(${book.hue} 62% 60%)` }} />
+                          <span className="cabin-book-title">{book.name}</span>
+                          <span className="cabin-book-count">{book.posts.length}</span>
+                        </button>
+                      ))}
+                      {posts !== null && books.length === 0 && !failed && (
+                        <p className="cabin-pane-empty">{t('cabin.empty')}</p>
+                      )}
+                      {failed && (
+                        <button type="button" className="cabin-term-link" onClick={() => void load()}>{t('cabin.retry')}</button>
+                      )}
+                    </div>
+
+                    <div className="cabin-pane-preview">
+                      {selectedBook ? (
+                        <>
+                          <div className="cabin-preview-head">
+                            <span className="cabin-preview-name">▸ {selectedBook.name}</span>
+                            {selectedBook.description && <span className="cabin-preview-desc">{selectedBook.description}</span>}
+                          </div>
+                          <ul className="cabin-post-list">
+                            {selectedBook.posts.map((post) => (
+                              <li key={post.slug}>
+                                <Link to="/posts/$slug" params={{ slug: post.slug }}>
+                                  <span className="cabin-post-mark">↳</span>
+                                  <span className="cabin-post-title">{post.title}</span>
+                                  <span className="cabin-post-date">{formatDate(post.date)}</span>
+                                  <ArrowUpRight size={11} />
+                                </Link>
+                              </li>
+                            ))}
+                          </ul>
+                          <div className="cabin-readme">
+                            <span># ~/cabin/README.md</span>
+                            <p>{t('cabin.tui.readme')}</p>
+                          </div>
+                        </>
+                      ) : (
+                        <p className="cabin-pane-empty">
+                          {posts === null
+                            ? <><span className="cabin-braille" aria-hidden="true">{SPIN_FRAMES[spinFrame]}</span> {t('cabin.loading')}</>
+                            : t('cabin.empty')}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {tab === 'library' && (
+                <div className="cabin-term-pane cabin-library-pane">
+                  <div className="cabin-pane-head">
+                    <span className="cabin-pane-path">~/cabin/library</span>
+                    <span className="cabin-pane-meta">
+                      {OPEN_LIBRARY.stats.courses} 门课 · {OPEN_LIBRARY.stats.videos} 集 · {OPEN_LIBRARY.stats.sizeLabel}
+                    </span>
+                  </div>
+                  <div className="cabin-library-toolbar">
+                    <input
+                      value={libraryQuery}
+                      onChange={(event) => setLibraryQuery(event.target.value)}
+                      placeholder={t('cabin.tui.library.search')}
+                      aria-label={t('cabin.tui.library.search')}
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                    <select
+                      value={libraryCourseId}
+                      onChange={(event) => { setLibraryCourseId(event.target.value); setLibraryQuery('') }}
+                      aria-label={t('cabin.tui.library.course')}
+                    >
+                      {OPEN_LIBRARY.courses.map((course) => (
+                        <option key={course.id} value={course.id}>
+                          {course.short ?? course.name} ({course.videos.length})
+                        </option>
+                      ))}
+                    </select>
+                    <span className="cabin-library-static">{t('cabin.tui.library.static')}</span>
+                  </div>
+                  {!libraryQueryNorm && libraryCourse?.materials && libraryCourse.materials.length > 0 && (
+                    <div className="cabin-library-materials">
+                      <span className="cabin-library-materials-label">{t('cabin.tui.library.materials')}</span>
+                      {libraryCourse.materials.map((material) => (
+                        <a key={material.url} href={material.url} target="_blank" rel="noreferrer">
+                          <Download size={10} /> {material.title}
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                  <div className="cabin-library-body">
+                    <ul className="cabin-library-list">
+                      {libraryResults.map(({ course, video }) => (
+                        <li key={`${course.id}-${video.num}`}>
+                          <button type="button" className="cabin-library-row" onClick={() => setLibraryVideo({ course, video })}>
+                            <span className="cabin-library-num">{video.num}</span>
+                            <span className="cabin-library-main">
+                              <span className="cabin-library-title">{video.title}</span>
+                              <span className="cabin-library-meta">
+                                {libraryQueryNorm ? `${course.short ?? course.name} · ` : ''}
+                                {video.vtt ? 'VTT 字幕' : (video.filename ?? '')}
+                              </span>
+                            </span>
+                            <span className="cabin-library-size">{video.size ?? ''}</span>
+                            <span className="cabin-library-play"><Play size={11} /> {t('cabin.tui.library.play')}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                    {libraryResults.length === 0 && <p className="cabin-pane-empty">{t('cabin.tui.library.empty')}</p>}
+                    {libraryQueryNorm && libraryResults.length >= 200 && (
+                      <p className="cabin-library-limit">{t('cabin.tui.library.limit')}</p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {tab === 'pet' && (
+                <div className="cabin-term-pane cabin-pet-pane">
+                  <div className="cabin-pane-head">
+                    <span className="cabin-pane-path">~/cabin/pet/miso</span>
+                    <span className="cabin-pane-meta">{activeMood}</span>
+                  </div>
+                  <div className="cabin-pet-stage">
+                    <CabinCat3D mood={activeMood} bubble={bubble} onPet={petCat} />
+                    <div className="cabin-pet-side">
+                      <div className="cabin-meter">
+                        <span className="cabin-meter-label">{t('cabin.tui.pet.mood')}</span>
+                        <span className="cabin-meter-bar"><i style={{ width: `${moodLevel}%` }} /></span>
+                        <span className="cabin-meter-value">{moodLevel}%</span>
+                      </div>
+                      <div className="cabin-meter">
+                        <span className="cabin-meter-label">{t('cabin.tui.pet.purr')}</span>
+                        <span className="cabin-meter-bar is-pink"><i style={{ width: `${purrLevel}%` }} /></span>
+                        <span className="cabin-meter-value">{purrLevel}%</span>
+                      </div>
+                      <p className="cabin-pet-hint">{t('cabin.tui.pet.hint')}</p>
+                      <div className="cabin-pet-actions">
+                        <button type="button" onClick={petCat}>{t('cabin.cat')}</button>
+                        <button type="button" onClick={() => setCatMood(catMood === 'sleep' ? 'idle' : 'sleep')}>
+                          {catMood === 'sleep' ? t('cabin.tui.pet.wake') : t('cabin.tui.pet.nap')}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {tab === 'fortune' && (
+                <div className="cabin-term-pane">
+                  <div className="cabin-pane-head">
+                    <span className="cabin-pane-path">$ fortune --from ~/cabin/books</span>
+                    <span className="cabin-pane-meta">{t('cabin.fortune.label')}</span>
+                  </div>
+                  <div className="cabin-fortune-output">
+                    {rolling ? (
+                      <p className="cabin-fortune-loading">shuffling <span className="cabin-dots">···</span></p>
+                    ) : fortune ? (
+                      <>
+                        <p className="cabin-fortune-quote">
+                          “{typedTitle}”
+                          {typedTitle.length < fortune.title.length && <span className="cabin-term-caret is-inline" aria-hidden="true" />}
+                        </p>
+                        <p className="cabin-fortune-meta">
+                          {fortune.categories.join(' / ') || 'notes'} · {formatDate(fortune.date)} · {fortune.readingTime} min
+                        </p>
+                        <p className="cabin-fortune-summary">{fortune.summary}</p>
+                        <div className="cabin-fortune-actions">
+                          <Link to="/posts/$slug" params={{ slug: fortune.slug }}>
+                            open post <ArrowUpRight size={11} />
+                          </Link>
+                          <button type="button" onClick={rollFortune}>{t('cabin.again')}</button>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="cabin-fortune-empty">
+                        <pre aria-hidden="true">{CRYSTAL}</pre>
+                        <button type="button" onClick={rollFortune}>{t('cabin.fortune')}</button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {tab === 'note' && (
+                <div className="cabin-term-pane">
+                  <div className="cabin-pane-head">
+                    <span className="cabin-pane-path">~/cabin/notes/today.md</span>
+                    <span className="cabin-pane-meta">{noteSaved ? t('cabin.note.saved') : t('cabin.note.hint')}</span>
+                  </div>
+                  <div className="cabin-note-editor">
+                    <div ref={gutterRef} className="cabin-note-gutter" aria-hidden="true">
+                      {Array.from({ length: noteLines }, (_, index) => <span key={index}>{index + 1}</span>)}
+                    </div>
+                    <textarea
+                      ref={noteRef}
+                      value={note}
+                      placeholder={t('cabin.note.ph')}
+                      aria-label={t('cabin.note.title')}
+                      spellCheck={false}
+                      onChange={(event) => updateNote(event.target.value)}
+                      onScroll={(event) => {
+                        if (gutterRef.current) gutterRef.current.scrollTop = event.currentTarget.scrollTop
+                      }}
+                    />
+                  </div>
+                  <div className="cabin-note-bar">
+                    <span>{note.length} chars</span>
+                    <button type="button" onClick={() => saveNote(note)} aria-label={t('cabin.note.saved')}>:w</button>
+                  </div>
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+
+        <div className="cabin-term-status">
+          <span className="cabin-status-mode">NORMAL</span>
+          <button type="button" className="cabin-status-btn" onClick={() => { setTab('books'); setSelected(0) }}>main*</button>
+          <span className="cabin-status-optional">0 problems</span>
+          <span className="cabin-status-optional">UTF-8</span>
+          <span className="cabin-status-optional">LF</span>
+          <span className="cabin-status-spacer" />
+          <button type="button" className="cabin-status-btn is-cat" onClick={petCat} aria-label={t('cabin.cat')}>
+            <span className="cabin-status-face" aria-hidden="true">{catFace}</span>
+            <span className="cabin-status-mood">miso: {activeMood}</span>
+          </button>
+          <button type="button" className="cabin-status-btn" onClick={cyclePhase} aria-label={t('cabin.phase.next')}>{clock}</button>
+        </div>
+
+        <div className="cabin-term-prompt">
+          {out.length > 0 && (
+            <div className="cabin-term-out" aria-live="polite">
+              {out.map((line, index) => (
+                <p key={`${line}-${index}`} className={line.startsWith('command not found') ? 'is-error' : ''}>{line}</p>
+              ))}
+            </div>
+          )}
+          <form
+            className="cabin-term-form"
+            onSubmit={(event) => { event.preventDefault(); runCommand(input) }}
+          >
+            <span className="cabin-term-user">visitor@syntax-garden</span>
+            <span className="cabin-term-colon">:</span>
+            <span className="cabin-term-path">~/cabin</span>
+            {stickyMod !== 'none' && (
+              <span className="cabin-term-mod" aria-label={stickyMod}>{stickyMod === 'ctrl' ? '^' : '⌥'}</span>
+            )}
+            <span className="cabin-term-dollar">$</span>
+            <input
+              ref={inputRef}
+              value={input}
+              onChange={(event) => setInput(event.target.value)}
+              onKeyDown={onPromptKeyDown}
+              placeholder={t('cabin.tui.prompt')}
+              aria-label={t('cabin.tui.prompt')}
+              autoComplete="off"
+              autoCapitalize="off"
+              spellCheck={false}
+            />
+            <button type="submit" className="cabin-term-run" aria-label="run">
+              <CornerDownLeft size={12} />
+            </button>
+          </form>
+          <div className="cabin-term-chips">
+            {['ls', 'fortune', 'pet', 'feed', 'nyan', 'note', 'weather', 'help'].map((command) => (
+              <button
+                key={command}
+                type="button"
+                onClick={() => { runCommand(command); inputRef.current?.focus() }}
+              >
+                {command}
+              </button>
+            ))}
+            {ghost
+              ? <span className="cabin-term-hint is-ghost">↹ {ghost}</span>
+              : <span className="cabin-term-hint">{t('cabin.hint')}</span>}
+          </div>
+          <div className="cabin-keybar" aria-label={t('cabin.tui.keys')}>
+            <button
+              type="button"
+              className={stickyMod === 'ctrl' ? 'is-armed' : ''}
+              aria-pressed={stickyMod === 'ctrl'}
+              onClick={() => { setStickyMod((value) => (value === 'ctrl' ? 'none' : 'ctrl')); inputRef.current?.focus() }}
+            >
+              CTRL
+            </button>
+            <button
+              type="button"
+              className={stickyMod === 'alt' ? 'is-armed' : ''}
+              aria-pressed={stickyMod === 'alt'}
+              onClick={() => { setStickyMod((value) => (value === 'alt' ? 'none' : 'alt')); inputRef.current?.focus() }}
+            >
+              ALT
+            </button>
+            <button type="button" onClick={() => { setInput(''); inputRef.current?.focus() }}>ESC</button>
+            <button type="button" onClick={() => { completeCommand(); inputRef.current?.focus() }}>TAB</button>
+            <span className="cabin-keybar-sep" />
+            <button type="button" onClick={() => historyStep(-1)} aria-label="history up">↑</button>
+            <button type="button" onClick={() => historyStep(1)} aria-label="history down">↓</button>
+            <button type="button" onClick={() => nudgeCaret(-1)} aria-label="caret left">←</button>
+            <button type="button" onClick={() => nudgeCaret(1)} aria-label="caret right">→</button>
+            <button type="button" onClick={() => moveCaret('home')}>HOME</button>
+            <button type="button" onClick={() => moveCaret('end')}>END</button>
+            <span className="cabin-keybar-sep" />
+            {['/', '-', '|', '~'].map((symbol) => (
+              <button key={symbol} type="button" className="is-symbol" onClick={() => insertAtCursor(symbol)}>{symbol}</button>
+            ))}
+            <span className="cabin-keybar-sep" />
+            <button type="button" onClick={() => { setPaletteOpen(true); setPaletteQuery(''); setPaletteIndex(0) }}>⌘K</button>
+            <button type="button" onClick={() => setZen((value) => !value)}>{zen ? '⤡' : '⛶'}</button>
+          </div>
+        </div>
+
+        {fish && (
+          <span className="cabin-fish" style={{ left: `${fish.x}%` }} aria-hidden="true"><i>°</i>&gt;&lt;&gt;</span>
+        )}
+
+        {matrix && (
+          <div className="cabin-matrix" aria-hidden="true">
+            {MATRIX_COLUMNS.map((column, index) => (
+              <span
+                key={index}
+                style={{
+                  left: `${(index * 4.4 + 2) % 98}%`,
+                  animationDelay: `-${(index % 8) * 0.55}s`,
+                  animationDuration: `${4 + (index % 5)}s`,
+                }}
+              >
+                {column}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {nyan && (
+          <div className="cabin-nyan" aria-hidden="true">
+            <div className="cabin-nyan-track">
+              <span className="cabin-nyan-rainbow" />
+              <pre className="cabin-nyan-cat">{NYAN_FRAMES[nyanFrame]}</pre>
+              <span className="cabin-nyan-star">★</span>
+            </div>
+          </div>
+        )}
+
+        {train && <pre className="cabin-train" aria-hidden="true">{TRAIN}</pre>}
+
+        <span className="cabin-scanline" aria-hidden="true" />
+        {glitch && <span className="cabin-glitch" aria-hidden="true" />}
+
+        {debug && (
+          <div className="cabin-debug" role="status">
+            <div className="cabin-debug-head">
+              <span>DEBUG</span>
+              <button type="button" onClick={() => setDebug(false)} aria-label="close debug">×</button>
+            </div>
+            <dl>
+              <div><dt>tab</dt><dd>{tab}</dd></div>
+              <div><dt>scene</dt><dd>{phase} · {weather}</dd></div>
+              <div><dt>books</dt><dd>{books.length} · {posts?.length ?? 0} posts</dd></div>
+              <div><dt>cat</dt><dd>{activeMood} @ {Math.round(catX)}%</dd></div>
+
+              <div><dt>mod</dt><dd>{stickyMod}</dd></div>
+              <div><dt>crt</dt><dd>{crt ? 'on' : 'off'} · zen {zen ? 'on' : 'off'}</dd></div>
+              <div><dt>palette</dt><dd>{paletteMatches.length} items</dd></div>
+            </dl>
+          </div>
+        )}
+
+        {gameOpen && <CabinRunner onClose={() => setGameOpen(false)} />}
+
+        {libraryVideo && (
+          <div className="cabin-video-backdrop" onClick={() => setLibraryVideo(null)} role="presentation">
+            <div
+              className="cabin-video"
+              role="dialog"
+              aria-modal="true"
+              aria-label={libraryVideo.video.title}
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="cabin-video-head">
+                <span>{libraryVideo.course.short ?? libraryVideo.course.name} · {libraryVideo.video.num}</span>
+                <button type="button" onClick={() => setLibraryVideo(null)} aria-label={t('cabin.tui.library.close')}>×</button>
+              </div>
+              <video
+                key={libraryVideo.video.url}
+                controls
+                autoPlay
+                playsInline
+                preload="metadata"
+                crossOrigin="anonymous"
+                src={libraryVideo.video.url}
+              >
+                {libraryVideo.video.vtt && (
+                  <track kind="subtitles" src={libraryVideo.video.vtt} srcLang="en" label="English" />
+                )}
+              </video>
+              <div className="cabin-video-foot">
+                <span>{libraryVideo.video.title}</span>
+                <a href={libraryVideo.video.url} target="_blank" rel="noreferrer">
+                  {t('cabin.tui.library.direct')} <ArrowUpRight size={10} />
+                </a>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {paletteOpen && (
+          <div className="cabin-palette-backdrop" onClick={closePalette} role="presentation">
+            <div
+              className="cabin-palette"
+              role="dialog"
+              aria-modal="true"
+              aria-label={t('cabin.tui.palette')}
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="cabin-palette-input">
+                <span className="cabin-palette-prompt" aria-hidden="true">›</span>
+                <input
+                  ref={paletteRef}
+                  value={paletteQuery}
+                  onChange={(event) => { setPaletteQuery(event.target.value); setPaletteIndex(0) }}
+                  onKeyDown={onPaletteKeyDown}
+                  placeholder={t('cabin.tui.palette.ph')}
+                  aria-label={t('cabin.tui.palette.ph')}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <kbd>esc</kbd>
+              </div>
+              <div ref={paletteListRef} className="cabin-palette-list">
+                {paletteMatches.map((entry, index) => (
+                  <button
+                    key={`${entry.group}-${entry.label}-${entry.hint}`}
+                    type="button"
+                    className={`cabin-palette-item${index === activePaletteIndex ? ' is-active' : ''}`}
+                    onMouseEnter={() => setPaletteIndex(index)}
+                    onClick={() => choosePalette(entry)}
+                  >
+                    <span className="cabin-palette-group">{entry.group}</span>
+                    <span className="cabin-palette-label">{entry.label}</span>
+                    <span className="cabin-palette-hint">{entry.hint}</span>
+                  </button>
+                ))}
+                {paletteMatches.length === 0 && <p className="cabin-palette-empty">no matches. esc to close.</p>}
+              </div>
+              <div className="cabin-palette-foot">
+                <span>↑↓ move</span>
+                <span>⏎ run</span>
+                <span>esc close</span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab !== 'pet' && (
+          <div className="cabin-pet-layer" aria-hidden={false}>
+            <button
+              type="button"
+              className={`cabin-pet-cat mood-${activeMood}`}
+              style={{ left: `${catX}%` }}
+              onClick={petCat}
+              onDoubleClick={() => { setTab('pet'); inputRef.current?.focus() }}
+              onMouseEnter={() => { if (!purring && face !== 'cry' && face !== 'sad') setFace('owo') }}
+              onMouseLeave={() => { if (face === 'owo') setFace(null) }}
+              aria-label={t('cabin.cat')}
+              title={t('cabin.tui.pet.hint')}
+            >
+              <span className="cabin-pet-shadow" aria-hidden="true">▁▁▁▁▁</span>
+              <span className="cabin-pet-face" aria-hidden="true">{catFace}</span>
+              {petEmoji && (
+                <span className={`cabin-pet-emoji mood-${activeMood}`} aria-hidden="true">{petEmoji}</span>
+              )}
+              {bubble && <span className="cabin-pet-bubble" aria-live="polite">{bubble}</span>}
+              {hearts.map((heart) => (
+                <span key={heart.id} className="cabin-pet-heart" style={{ left: `calc(50% + ${heart.dx}px)` }} aria-hidden="true">♥</span>
+              ))}
+            </button>
+          </div>
+        )}
+
+        <div className="cabin-term-crt" aria-hidden="true" />
+      </div>
+
+      <p className="cabin-footnote">
+        <Sparkles size={12} />
+        {t('cabin.footnote')}
+      </p>
+    </div>
+  )
+}

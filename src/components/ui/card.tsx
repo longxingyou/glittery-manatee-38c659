@@ -5,6 +5,7 @@ import {
   Activity,
   BadgeCheck,
   Bold,
+  BookOpen,
   CirclePlus,
   Code2,
   Eye,
@@ -17,6 +18,7 @@ import {
   Home,
   Globe,
   Italic,
+  Layers,
   LayoutDashboard,
   List,
   ListOrdered,
@@ -47,6 +49,7 @@ import {
   X,
   Flame,
   Send,
+  Sparkles,
 } from 'lucide-react'
 import { z } from 'zod'
 
@@ -136,6 +139,8 @@ type PostSaveInput = {
   translationKey?: string | null
   downloadable?: boolean
   author?: string | null
+  series?: string | null
+  seriesOrder?: number
 }
 // 注意：handler 链上不能用 `as unknown as` 断言（会破坏 Start 编译器的链式识别，
 // 导致文件被静默跳过编译）。类型用返回值注解表达。
@@ -144,6 +149,20 @@ const saveSettingsFn = createServerFn({ method: 'POST' })
   .handler(async ({ data }): Promise<AdminSettings> => {
     const mod = await import('../../../db/index.js')
     return mod.saveAdminSettings(data)
+  })
+
+// 小游戏裁判连通性自测：用已保存的配置真打一轮（石头 ← 锤子），只回结果不回 key
+const beatsTestFn = createServerFn({ method: 'POST' })
+  .inputValidator((input) => z.object({ lang: z.enum(['zh', 'en', 'ru']).optional() }).parse(input ?? {}))
+  .handler(async ({ data }): Promise<{ ok: boolean; message: string; detail?: string }> => {
+    const mod = await import('../../../db/index.js')
+    await mod.requireAdmin()
+    const cfg = await mod.getBeatsLlmConfig()
+    if (!cfg.apiKey) return { ok: false, message: 'no-key' }
+    const { judgeWithLlm } = await import('../../lib/beats-llm.js')
+    const r = await judgeWithLlm(cfg, '石头', '锤子', data?.lang ?? 'zh')
+    if (r.status !== 'ok') return { ok: false, message: r.status === 'unparsed' ? 'unparsed' : 'failed' }
+    return { ok: true, message: 'ok', detail: `${r.verdict}${r.reason ? ' · ' + r.reason : ''}` }
   })
 
 const savePostFn = createServerFn({ method: 'POST' })
@@ -482,12 +501,15 @@ export function AdminLayout() {
           <Link to="/admin/posts" className="admin-nav-item" onClick={closeOnNav}><LayoutDashboard size={17} /><span>{t('admin.nav.posts')}</span></Link>
           <Link to="/admin/posts/new" className="admin-nav-item" onClick={closeOnNav}><Newspaper size={17} /><span>{t('admin.nav.new')}</span></Link>
           <Link to="/admin/categories" className="admin-nav-item" onClick={closeOnNav}><FolderTree size={17} /><span>{t('admin.nav.categories')}</span></Link>
+          <Link to="/admin/collections" className="admin-nav-item" onClick={closeOnNav}><Layers size={17} /><span>{t('admin.nav.collections')}</span></Link>
+          <Link to="/admin/cabin" className="admin-nav-item" onClick={closeOnNav}><Sparkles size={17} /><span>{t('admin.nav.cabin')}</span></Link>
           <Link to="/admin/users" className="admin-nav-item" onClick={closeOnNav}><Users size={17} /><span>{t('admin.nav.users')}</span></Link>
           <Link to="/admin/feedback" className="admin-nav-item" onClick={closeOnNav}><Inbox size={17} /><span>{t('admin.nav.feedback')}</span></Link>
           <Link to="/admin/content" className="admin-nav-item" onClick={closeOnNav}><FileText size={17} /><span>{t('admin.nav.content')}</span></Link>
           <Link to="/admin/network" className="admin-nav-item" onClick={closeOnNav}><Globe size={17} /><span>{t('admin.nav.network')}</span></Link>
           <Link to="/admin/traffic" className="admin-nav-item" onClick={closeOnNav}><Activity size={17} /><span>{t('admin.nav.traffic')}</span></Link>
           <Link to="/admin/xdnmb" className="admin-nav-item" onClick={closeOnNav}><Flame size={17} /><span>{t('admin.nav.xdnmb')}</span></Link>
+          <Link to="/admin/study" className="admin-nav-item" onClick={closeOnNav}><BookOpen size={17} /><span>{t('admin.nav.study')}</span></Link>
           <Link to="/admin/settings" className="admin-nav-item" onClick={closeOnNav}><SettingsIcon size={17} /><span>{t('admin.nav.settings')}</span></Link>
           <a className="admin-nav-item" href="/" target="_blank" rel="noreferrer"><Home size={17} /><span>{t('admin.nav.site')}</span></a>
           <a className="admin-nav-item" href="/rss.xml" target="_blank" rel="noreferrer"><FileDown size={17} /><span>{t('admin.nav.rss')}</span></a>
@@ -1040,13 +1062,16 @@ export function PostEditorPage() {
     translationKey: string | null
     downloadable: boolean
     author: string
+    series: string
+    seriesOrder: number
     attachments: AttachmentPublic[]
     categoryOptions: CategoryInfo[]
     allPosts: PostData[]
   }>({
     id: null, title: '', slug: '', summary: '', content: '', categories: [], status: 'draft',
     date: new Date().toISOString().slice(0, 10), language: 'zh', translationKey: null,
-    downloadable: false, author: '', attachments: [], categoryOptions: [], allPosts: [],
+    downloadable: false, author: '', series: '', seriesOrder: 0,
+    attachments: [], categoryOptions: [], allPosts: [],
   })
   const [preview, setPreview] = React.useState(true)
   const editor = useMarkdownEditor('')
@@ -1074,6 +1099,8 @@ export function PostEditorPage() {
             date: post.date, language: post.language, translationKey: post.translationKey,
             downloadable: post.downloadable === true,
             author: post.author || '',
+            series: post.series || '',
+            seriesOrder: post.seriesOrder || 0,
             attachments, categoryOptions: categories, allPosts: posts,
           })
           editor.setValue(post.content)
@@ -1109,6 +1136,8 @@ export function PostEditorPage() {
             status: 'draft',
             date: new Date().toISOString().slice(0, 10),
             author: post.author || '',
+            series: post.series || '',
+            seriesOrder: post.seriesOrder || 0,
             attachments: [],
           }))
           setTranslatingFrom(post.title)
@@ -1214,6 +1243,8 @@ export function PostEditorPage() {
           translationKey: bootstrap.translationKey,
           downloadable: bootstrap.downloadable,
           author: bootstrap.author.trim(),
+          series: bootstrap.series.trim() || null,
+          seriesOrder: Math.max(0, Math.floor(Number(bootstrap.seriesOrder) || 0)),
         },
       })
       // 彩蛋文章：文章保存成功后，把内容（HTML 或 Markdown 源）作为彩蛋保存（直接启用）
@@ -1432,6 +1463,29 @@ export function PostEditorPage() {
               })}
               {bootstrap.categoryOptions.length === 0 && <em className="muted">{t('admin.editor.cat.empty')}</em>}
             </div>
+          </label>
+        </div>
+        <div className="meta-row">
+          <label style={{ flex: 1 }}>
+            {t('admin.f.series')}
+            <input
+              value={bootstrap.series}
+              maxLength={80}
+              placeholder={t('admin.f.series.ph')}
+              onChange={(e) => setBootstrap((b) => ({ ...b, series: e.target.value }))}
+            />
+            <small className="muted">{t('admin.f.series.hint')}</small>
+          </label>
+          <label style={{ width: 150 }}>
+            {t('admin.f.seriesOrder')}
+            <input
+              type="number"
+              min={0}
+              max={9999}
+              value={bootstrap.seriesOrder}
+              onChange={(e) => setBootstrap((b) => ({ ...b, seriesOrder: Number(e.target.value) || 0 }))}
+            />
+            <small className="muted">{t('admin.f.seriesOrder.hint')}</small>
           </label>
         </div>
       </div>
@@ -2106,10 +2160,12 @@ export function SettingsPanel() {
   const t = useT()
   const [data, setData] = React.useState<AdminSettings>({
     siteTitle: DEFAULT_SITE_TITLE, siteDescription: DEFAULT_SITE_DESCRIPTION, customCss: '', adminEmails: '', bannedWords: '',
+    beatsProvider: 'openai', beatsBaseUrl: '', beatsModel: '', beatsApiKey: '',
   })
   const [saving, setSaving] = React.useState(false)
   const [loading, setLoading] = React.useState(true)
   const [msg, setMsg] = React.useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
+  const [beatsTest, setBeatsTest] = React.useState<{ kind: 'ok' | 'err' | 'busy'; text: string } | null>(null)
   React.useEffect(() => {
     void (async () => {
       try {
@@ -2125,6 +2181,17 @@ export function SettingsPanel() {
     try { const r = await saveSettingsFn({ data }); setData(r); setMsg({ kind: 'ok', text: t('admin.set.saved') }) }
     catch (e) { setMsg({ kind: 'err', text: e instanceof Error ? e.message : t('admin.set.save.fail') }) }
     finally { setSaving(false) }
+  }
+  // 自测读的是「已保存」的配置：改完字段要先点右上角保存再测
+  const runBeatsTest = async () => {
+    setBeatsTest({ kind: 'busy', text: t('admin.set.beats.testing') })
+    try {
+      const r = await beatsTestFn({ data: { lang: 'zh' } })
+      if (r.ok) setBeatsTest({ kind: 'ok', text: `${t('admin.set.beats.ok')}${r.detail ? ' · ' + r.detail : ''}` })
+      else setBeatsTest({ kind: 'err', text: r.message === 'no-key' ? t('admin.set.beats.nokey') : t('admin.set.beats.fail') })
+    } catch (e) {
+      setBeatsTest({ kind: 'err', text: e instanceof Error ? e.message : t('admin.set.beats.fail') })
+    }
   }
   return (
     <div className="admin-dashboard">
@@ -2154,6 +2221,39 @@ export function SettingsPanel() {
             {t('admin.set.f.banned')}
             <textarea rows={3} value={data.bannedWords} onChange={(e) => setData({ ...data, bannedWords: e.target.value })}
               placeholder={t('admin.set.banned.ph')} />
+          </label>
+          <label>
+            {t('admin.set.beats.provider')}
+            <select value={data.beatsProvider} onChange={(e) => setData({ ...data, beatsProvider: e.target.value as AdminSettings['beatsProvider'] })}>
+              <option value="openai">OpenAI 兼容（DeepSeek / Moonshot / Groq / OpenRouter）</option>
+              <option value="gemini">Google Gemini</option>
+              <option value="anthropic">Anthropic Claude</option>
+            </select>
+          </label>
+          <label>
+            {t('admin.set.beats.base')}
+            <input value={data.beatsBaseUrl} onChange={(e) => setData({ ...data, beatsBaseUrl: e.target.value })}
+              placeholder={t('admin.set.beats.base.ph')} spellCheck={false} />
+          </label>
+          <label>
+            {t('admin.set.beats.model')}
+            <input value={data.beatsModel} onChange={(e) => setData({ ...data, beatsModel: e.target.value })}
+              placeholder={t('admin.set.beats.model.ph')} spellCheck={false} />
+          </label>
+          <label>
+            {t('admin.set.beats.key')}
+            <input type="password" autoComplete="off" value={data.beatsApiKey}
+              onChange={(e) => setData({ ...data, beatsApiKey: e.target.value })}
+              placeholder={t('admin.set.beats.key.ph')} />
+          </label>
+          <label className="full">
+            {t('admin.set.beats.desc')}
+            <div className="settings-test-row">
+              <button type="button" className="ghost-button small" onClick={() => void runBeatsTest()} disabled={beatsTest?.kind === 'busy'}>
+                {beatsTest?.kind === 'busy' ? t('admin.set.beats.testing') : t('admin.set.beats.test')}
+              </button>
+              {beatsTest && <span className={`settings-test-msg ${beatsTest.kind}`}>{beatsTest.text}</span>}
+            </div>
           </label>
           <label className="full">
             {t('admin.set.f.css.a')}<code>{`<style>`}</code>{t('admin.set.f.css.b')}<code>{`<head>`}</code>{t('admin.set.f.css.c')}

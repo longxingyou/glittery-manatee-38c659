@@ -13,6 +13,10 @@ const posts = defineCollection({
     image: z.string().optional(),
     download: z.boolean().optional(),
     author: z.string().optional(),
+    /** 显式合集名（可选）；用于 /series 页面与文章页合集进度 */
+    series: z.string().optional(),
+    /** 合集内顺序：数字越小越靠前；缺省按日期 */
+    seriesOrder: z.number().optional(),
     date: z.string(),
     content: z.string(),
   }),

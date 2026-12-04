@@ -1,0 +1,76 @@
+/*
+ * 设计 token 层（CSS cascade layers）
+ *
+ * 约定：
+ * - tokens 层只放颜色 / 字体 / 阴影等语义变量，不放选择器组件样式。
+ * - 组件样式暂保留在 styles.css 的未分层区域，避免一次性迁移造成回归；
+ *   新组件优先使用这里的派生 token。
+ * - 派生 token 用 color-mix 表达“规则”，而不是再写一组死 hex：
+ *   这样切换 data-theme 时，panel/line/ring 会跟着原色自动变化。
+ */
+/* theme 必须排在 tokens 之前：Tailwind 默认主题也定义了 --shadow 等通用名，
+   若 theme 在后会覆盖我们的颜色 token（实测 --shadow 被替换成盒阴影值）。*/
+@layer theme, tokens, base, components, utilities;
+
+@layer tokens {
+  :root {
+    color-scheme: dark;
+    --bg: #0d1117;
+    --chrome: #11161d;
+    --chrome-2: #171c24;
+    --sidebar: #121820;
+    --panel: #151b23;
+    --panel-2: #1b222c;
+    --text: #d9e1ec;
+    --muted: #7f8b9b;
+    --faint: #5e6979;
+    --line: #283241;
+    --accent: #5de4c7;
+    --accent-2: #82aaff;
+    --purple: #c792ea;
+    --orange: #f6c177;
+    --red: #ff757f;
+    --status: #087f6d;
+    --shadow: rgba(0, 0, 0, .38);
+    /* ── 字体语义层（用户可在用户中心切换；取消字体即回落到 default 栈） ── */
+    --font-ui-default: "IBM Plex Sans", "Noto Sans SC", ui-sans-serif, system-ui, sans-serif;
+    --font-prose-default: ui-serif, "Noto Serif SC", Georgia, serif;
+    --font-ui: var(--font-ui-default);
+    --font-prose: var(--font-prose-default);
+    /* 俄语等西里尔文本专用：Inter Variable 带完整西里尔子集（俄语工具箱内加载），
+       尾部保留中文字体回退，避免混入的中文标签掉回浏览器默认字体 */
+    --font-ru: "Inter Variable", "PT Sans", "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+
+    /* ── 规则派生 token（design-book 思路） ── */
+    /* 浮层表面比 panel 略亮，但仍由 panel + text 推导 */
+    --panel-raised: color-mix(in srgb, var(--panel) 92%, var(--text));
+    /* 弱分隔线：半透明 line，适合浮层边缘 */
+    --line-soft: color-mix(in srgb, var(--line) 62%, transparent);
+    /* 强调色的低透明底与焦点环 */
+    --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+    --accent-ring: color-mix(in srgb, var(--accent) 42%, transparent);
+    /* 浮层阴影：统一由主题阴影色推导 */
+    --shadow-soft: 0 10px 30px var(--shadow);
+  }
+
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #f4f6f8;
+    --chrome: #e8ebef;
+    --chrome-2: #f0f2f5;
+    --sidebar: #edf0f3;
+    --panel: #ffffff;
+    --panel-2: #f7f8fa;
+    --text: #253142;
+    --muted: #637081;
+    --faint: #7a8798;
+    --line: #d6dce4;
+    --accent: #087f6d;
+    --accent-2: #356fc7;
+    --purple: #7c4d9c;
+    --orange: #a45d0a;
+    --red: #c53f4d;
+    --status: #087f6d;
+    --shadow: rgba(35, 45, 60, .14);
+  }
+}

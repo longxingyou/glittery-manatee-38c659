@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="UTF-8"><title>错题本 · 复盘与导出</title>
+<style>
+:root{--paper:#f6f2ea;--ink:#1c1b18;--muted:#6b6459;--line:#d8d0c2;--red:#9e2a2b;--green:#2d4a3e}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--paper);color:var(--ink);font:15px/1.65 "Noto Sans SC","Microsoft YaHei",sans-serif;padding:24px 28px 60px}
+h1{font-family:"Noto Serif SC",serif;font-size:24px;letter-spacing:1px}
+.sub{color:var(--muted);font-size:12.5px;margin:6px 0 18px}
+.tabs{display:flex;gap:8px;border-bottom:2px solid var(--ink);margin-bottom:18px}
+.tab{padding:8px 14px;border:1px solid var(--line);border-bottom:none;background:#efe9dd;cursor:pointer;font-size:13px}
+.tab.on{background:var(--paper);font-weight:700;border-color:var(--ink)}
+.panel{display:none}.panel.on{display:block}
+.row{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+label{display:block;font-size:12px;color:var(--muted);margin-bottom:3px}
+input,select,textarea{width:100%;padding:7px 9px;border:1px solid var(--line);background:#fffdf8;font:inherit;color:inherit}
+textarea{min-height:64px;resize:vertical}
+.col{flex:1;min-width:150px}
+button{font:inherit;padding:7px 14px;border:1px solid var(--ink);background:var(--ink);color:var(--paper);cursor:pointer}
+button.ghost{background:transparent;color:var(--ink)}
+.list{margin-top:14px;border-top:1px solid var(--line)}
+.item{padding:12px 0;border-bottom:1px solid var(--line)}
+.item h3{font-size:14.5px;margin-bottom:4px}
+.meta{font-size:11.5px;color:var(--muted);display:flex;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+.tag{font-size:11px;border:1px solid var(--line);padding:1px 6px;background:#efe9dd;margin-right:4px}
+.tag.red{border-color:var(--red);color:var(--red)}
+.flag{font-size:11px;color:var(--green);font-weight:700}
+.stat{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-top:10px}
+.card{border:1px solid var(--line);background:#fffdf8;padding:12px 14px}
+.bar{height:8px;background:#e7dfd0;margin-top:5px}
+.bar i{display:block;height:100%;background:var(--red)}
+.hint{font-size:12px;color:var(--muted);margin-top:8px}
+.empty{color:var(--muted);padding:16px 0}
+</style></head><body>
+<h1>错题本</h1>
+<div class="sub">数据只存在本机浏览器（localStorage）；可导出 Anki TSV 与 JSON 备份。</div>
+<div class="tabs">
+ <div class="tab on" data-p="add">录入</div><div class="tab" data-p="list">全部</div>
+ <div class="tab" data-p="due">今日待复习</div><div class="tab" data-p="stat">复盘统计</div>
+ <div class="tab" data-p="io">导入/导出</div>
+</div>
+<div class="panel on" id="p-add">
+ <div class="row">
+  <div class="col"><label>科目</label><select id="subject"><option>英语</option><option>俄语</option><option>化学</option><option>其他</option></select></div>
+  <div class="col"><label>来源</label><input id="source" placeholder="2023-06 四级阅读1 / 教材第3章"></div>
+  <div class="col"><label>题型</label><input id="type" placeholder="阅读/听力/语法/计算/概念"></div>
+ </div>
+ <label>题干 / 题目</label><textarea id="stem"></textarea>
+ <div class="row"><div class="col"><label>我的答案</label><input id="mine"></div><div class="col"><label>正确答案</label><input id="right"></div></div>
+ <label>错因（可多选）</label>
+ <div class="row" id="reasons" style="gap:6px">
+  <label style="display:flex;gap:4px"><input type="checkbox" value="词汇" style="width:auto">词汇</label>
+  <label style="display:flex;gap:4px"><input type="checkbox" value="语法" style="width:auto">语法</label>
+  <label style="display:flex;gap:4px"><input type="checkbox" value="听力" style="width:auto">听力</label>
+  <label style="display:flex;gap:4px"><input type="checkbox" value="审题" style="width:auto">审题</label>
+  <label style="display:flex;gap:4px"><input type="checkbox" value="概念" style="width:auto">概念</label>
+  <label style="display:flex;gap:4px"><input type="checkbox" value="计算" style="width:auto">计算</label>
+  <label style="display:flex;gap:4px"><input type="checkbox" value="粗心" style="width:auto">粗心</label>
+  <label style="display:flex;gap:4px"><input type="checkbox" value="时间" style="width:auto">时间不够</label>
+ </div>
+ <label style="margin-top:10px">备注 / 正确思路</label><textarea id="note"></textarea>
+ <div style="margin-top:12px;display:flex;gap:10px;align-items:center">
+  <button id="save">保存</button><button class="ghost" id="clear">清空</button><span class="hint" id="msg"></span>
+ </div>
+</div>
+<div class="panel" id="p-list">
+ <div class="row"><div class="col"><label>筛选科目</label><select id="fSub"><option value="">全部</option><option>英语</option><option>俄语</option><option>化学</option><option>其他</option></select></div>
+ <div class="col"><label>搜索</label><input id="fQ"></div></div>
+ <div class="list" id="allList"></div>
+</div>
+<div class="panel" id="p-due"><div class="list" id="dueList"></div></div>
+<div class="panel" id="p-stat"><div class="stat" id="statBox"></div></div>
+<div class="panel" id="p-io">
+ <div class="row"><div class="col"><label>导入 JSON（CET 导出器或备份）</label><input type="file" id="file" accept=".json"></div>
+ <div class="col" style="display:flex;align-items:flex-end;gap:8px"><button id="expAnki">导出 Anki TSV</button><button id="expJson" class="ghost">导出 JSON</button></div></div>
+ <div class="hint">CET 导出器：python cet_export.py --kind json --exam cet4 --out 导出</div>
+</div>
+<script>
+const KEY='mistakes.v1';
+let db=JSON.parse(localStorage.getItem(KEY)||'[]');
+const $=id=>document.getElementById(id);
+const today=()=>new Date().toISOString().slice(0,10);
+const dayAdd=(d,n)=>{const t=new Date(d);t.setDate(t.getDate()+n);return t.toISOString().slice(0,10)};
+const INTERVALS=[1,3,7,15,30];
+const save=()=>localStorage.setItem(KEY,JSON.stringify(db));
+const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{
+ document.querySelectorAll('.tab').forEach(x=>x.classList.remove('on'));
+ document.querySelectorAll('.panel').forEach(x=>x.classList.remove('on'));
+ t.classList.add('on');$('p-'+t.dataset.p).classList.add('on');
+ if(t.dataset.p==='list')renderAll();
+ if(t.dataset.p==='due')renderDue();
+ if(t.dataset.p==='stat')renderStat();
+});
+$('save').onclick=()=>{
+ const reasons=[...document.querySelectorAll('#reasons input:checked')].map(x=>x.value);
+ if(!$('stem').value.trim()){$('msg').textContent='题干不能为空';return;}
+ db.push({id:Date.now().toString(36),subject:$('subject').value,source:$('source').value,
+  type:$('type').value,stem:$('stem').value,mine:$('mine').value,right:$('right').value,
+  reasons,note:$('note').value,created:today(),next:dayAdd(today(),1),stage:0,wrong:1,resolved:false});
+ save();$('msg').textContent='已保存（'+db.length+' 条）';clearForm();
+};
+$('clear').onclick=clearForm;
+function clearForm(){['source','type','stem','mine','right','note'].forEach(id=>$(id).value='');
+ document.querySelectorAll('#reasons input').forEach(x=>x.checked=false);}
+function itemHtml(r){
+ return '<div class="item"><h3>'+esc(r.stem)+'</h3>'+
+ '<div class="meta"><span>'+esc(r.subject)+'</span><span>'+esc(r.source)+'</span><span>'+esc(r.type)+'</span>'+
+ '<span>错 '+r.wrong+' 次</span><span>下次 '+r.next+'</span>'+(r.resolved?'<span class="flag">已掌握</span>':'')+'</div>'+
+ '<div>'+(r.mine?'<span class="tag">我的：'+esc(r.mine)+'</span>':'')+
+ (r.right?'<span class="tag red">正确：'+esc(r.right)+'</span>':'')+
+ (r.reasons||[]).map(x=>'<span class="tag">'+esc(x)+'</span>').join('')+'</div>'+
+ (r.note?'<div class="hint">'+esc(r.note)+'</div>':'')+
+ '<div style="margin-top:8px"><button class="ghost" onclick="reviewed(\''+r.id+'\',true)">答对了</button>'+
+ '<button class="ghost" onclick="reviewed(\''+r.id+'\',false)">又错了</button>'+
+ '<button class="ghost" onclick="del(\''+r.id+'\')">删除</button></div></div>';
+}
+function renderAll(){
+ const sub=$('fSub').value,q=$('fQ').value.trim().toLowerCase();
+ const rows=db.filter(r=>(!sub||r.subject===sub)&&(!q||(r.stem+r.source+r.note+(r.reasons||[]).join('')).toLowerCase().includes(q)));
+ $('allList').innerHTML=rows.length?rows.slice().reverse().map(itemHtml).join(''):'<div class="empty">还没有记录。</div>';
+}
+function renderDue(){
+ const t=today(),rows=db.filter(r=>!r.resolved&&r.next<=t);
+ $('dueList').innerHTML=rows.length?rows.map(itemHtml).join(''):'<div class="empty">今天没有要复习的错题。</div>';
+}
+function renderStat(){
+ const by=k=>{const m={};db.forEach(r=>{const v=k(r);(Array.isArray(v)?v:[v]).forEach(x=>m[x]=(m[x]||0)+1)});return m};
+ const subs=by(r=>r.subject),reasons=by(r=>r.reasons.length?r.reasons:['未标注']);
+ const max=Math.max(1,...Object.values(reasons));
+ const rows=Object.entries(reasons).sort((a,b)=>b[1]-a[1]);
+ $('statBox').innerHTML='<div class="card"><b>总数</b><div style="font-size:30px">'+db.length+'</div>'+
+ '<div class="hint">待复习 '+db.filter(r=>!r.resolved&&r.next<=today()).length+' · 已掌握 '+db.filter(r=>r.resolved).length+'</div></div>'+
+ '<div class="card"><b>按科目</b>'+(Object.entries(subs).map(([k,v])=>'<div>'+esc(k)+' '+v+'</div>').join('')||'<div class="hint">暂无</div>')+'</div>'+
+ '<div class="card"><b>错因分布</b>'+(rows.map(([k,v])=>'<div>'+esc(k)+' '+v+'<div class="bar"><i style="width:'+(v/max*100)+'%"></i></div></div>').join('')||'<div class="hint">暂无</div>')+'</div>';
+}
+function reviewed(id,ok){
+ const r=db.find(x=>x.id===id);if(!r)return;
+ if(ok){r.stage=Math.min(r.stage+1,INTERVALS.length-1);r.next=dayAdd(today(),INTERVALS[r.stage]);
+  if(r.stage>=INTERVALS.length-1)r.resolved=true;}
+ else{r.wrong++;r.stage=0;r.next=dayAdd(today(),1);r.resolved=false;}
+ save();renderAll();renderDue();
+}
+function del(id){db=db.filter(x=>x.id!==id);save();renderAll();renderDue();}
+$('file').onchange=e=>{
+ const f=e.target.files[0];if(!f)return;
+ const fr=new FileReader();
+ fr.onload=()=>{try{
+  const arr=JSON.parse(fr.result);let n=0;
+  (Array.isArray(arr)?arr:[]).forEach(x=>{
+   if(!x.stem)return;
+   db.push({id:Date.now().toString(36)+Math.random().toString(36).slice(2,5),
+    subject:'英语',source:(x.paper||'')+' '+(x.section||''),type:'阅读/听力',
+    stem:x.stem,mine:'',right:x.answer||'',reasons:['词汇'],note:(x.analysis||'').slice(0,400),
+    created:today(),next:dayAdd(today(),1),stage:0,wrong:1,resolved:false});n++;});
+  save();$('msg').textContent='导入 '+n+' 条';renderAll();
+ }catch(err){alert('JSON 解析失败：'+err.message);}};
+ fr.readAsText(f,'utf-8');
+};
+$('expJson').onclick=()=>download('错题本备份.json',JSON.stringify(db,null,1),'application/json');
+$('expAnki').onclick=()=>{
+ const e2=s=>String(s==null?'':s).replace(/\t/g,' ').replace(/\n/g,'<br>');
+ const lines=['#separator:tab','#html:true','#columns:正面\t背面'];
+ db.forEach(r=>{
+  const front=e2(r.stem)+(r.mine?'<br><i>我的答案：'+e2(r.mine)+'</i>':'');
+  const back='<b>正确：'+e2(r.right)+'</b><br>'+e2(r.note)+'<br><i>'+(r.reasons||[]).join(' / ')+'</i>';
+  lines.push(front+'\t'+back);
+ });
+ download('错题_Anki导入.tsv',lines.join('\n'),'text/tab-separated-values');
+};
+function download(name,text,type){
+ const b=new Blob([text],{type:type+';charset=utf-8'});
+ const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;a.click();
+ setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+}
+renderAll();
+</script></body></html>

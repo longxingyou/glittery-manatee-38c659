@@ -1,6 +1,7 @@
 import { Link, useLocation } from '@tanstack/react-router'
 import {
   Atom,
+  Bookmark,
   BookOpenText,
   BookA,
   Braces,
@@ -10,6 +11,7 @@ import {
   FlaskConical,
   Github,
   GraduationCap,
+  Layers,
   Menu,
   Rss,
   Search,
@@ -20,6 +22,7 @@ import {
   X,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { BrandEyes } from '@/components/brand-eyes'
 import {
   AuthRequestError,
   consumeUrlAuthParams,
@@ -36,6 +39,7 @@ import {
 
 import { GamesMenu } from './games-menu'
 import { ThemeToggle } from './theme-toggle'
+import { ThemeStatus } from './theme-status'
 import { UserPanel } from './user-panel'
 import { LangSwitch } from './lang-switch'
 import { useT, useLang, useCatName } from '@/lib/i18n'
@@ -60,6 +64,8 @@ export function SiteShell({ children, categories }: { children: React.ReactNode;
   const activePeriodic = decodedPath === '/periodic-table' || decodedPath.startsWith('/periodic-table/')
   const activeChem = decodedPath === '/chem-nomenclature' || decodedPath.startsWith('/chem-nomenclature/') || decodedPath === '/chem-lab'
   const activeLessons = decodedPath === '/lessons' || decodedPath.startsWith('/lessons/')
+  const activeSeries = decodedPath === '/series' || decodedPath.startsWith('/series/')
+  const activeReading = decodedPath === '/reading'
   const activeAdmin = decodedPath === '/admin' || decodedPath.startsWith('/admin/')
   const activeCat = (name: string) => decodedPath === `/category/${name}`
   // 侧边栏分类排序：先按文章数（DB+静态）降序——热门分类在前、0 篇新分类在末尾
@@ -168,7 +174,7 @@ export function SiteShell({ children, categories }: { children: React.ReactNode;
           <Menu size={17} />
         </button>
         <button type="button" className="brand-mark brand-glyph" onClick={() => setGamesOpen(true)} aria-label={t('shell.games.aria')} title={t('shell.games.title')}>
-          <Braces size={17} />
+          <BrandEyes size={18} />
         </button>
         <Link to="/" className="brand-mark brand-name" title={t('shell.home.title')}><span>syntax.garden</span></Link>
         <nav className="top-menu" aria-label="Main navigation"><span>{t('shell.menu.file')}</span><span>{t('shell.menu.edit')}</span><span>{t('shell.menu.select')}</span><span>{t('shell.menu.view')}</span><span>{t('shell.menu.go')}</span></nav>
@@ -292,6 +298,14 @@ export function SiteShell({ children, categories }: { children: React.ReactNode;
             )}
           </>
         )}
+        <div className="tree-caption">{t('shell.reading')}</div>
+        <Link to="/reading" className={`tree-item${activeReading ? ' selected' : ''}`} onClick={() => setSidebarOpen(false)}>
+          <Bookmark size={15} /><span>{t('shell.reading.file')}</span>
+        </Link>
+        <div className="tree-caption">{t('shell.series')}</div>
+        <Link to="/series" className={`tree-item${activeSeries ? ' selected' : ''}`} onClick={() => setSidebarOpen(false)}>
+          <Layers size={15} /><span>{t('shell.series.file')}</span>
+        </Link>
         <div className="tree-caption">{t('shell.subscribe')}</div>
         <a className="tree-item" href="/rss.xml" target="_blank" rel="noreferrer" onClick={() => setSidebarOpen(false)}>
           <Rss size={15} /><span>{t('shell.rss.file')}</span>
@@ -303,7 +317,7 @@ export function SiteShell({ children, categories }: { children: React.ReactNode;
       <SearchPalette open={searchOpen} onClose={() => setSearchOpen(false)} user={user} isAdmin={adminBadge} />
       <GamesMenu open={gamesOpen} onClose={() => setGamesOpen(false)} />
       <UserPanel />
-      <footer className="statusbar"><span><Braces size={13} /> main*</span><span>0 errors</span><span className="status-spacer" /><span>UTF-8</span><span>Markdown</span>
+      <footer className="statusbar"><span><Braces size={13} /> main*</span><span>0 errors</span><span className="status-spacer" /><span>UTF-8</span><span>Markdown</span><ThemeStatus />
         <a className="status-host status-icp" href="https://icp.gov.moe/?keyword=20269939" target="_blank" rel="noreferrer">
           萌ICP备20269939号
         </a>

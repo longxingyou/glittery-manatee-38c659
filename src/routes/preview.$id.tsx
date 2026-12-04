@@ -11,6 +11,7 @@ import { useMarkdownMath } from '@/lib/use-markdown-math'
 import { useMermaidLazy } from '@/lib/use-mermaid'
 import { formatBytes } from '@/lib/utils'
 import { fileExt, PREVIEW_CONVERT_MAX_BYTES, type PreviewKind } from '@/lib/preview'
+import { getRenderSettings } from '@/lib/render-tier'
 // 西里尔文本专用：Inter Variable 自带 cyrillic 子集（@font-face 按 unicode-range 声明，
 // 浏览器只在出现西里尔字符时下载分片）；预览栈中置于 prose 字体之前，
 // 让俄语字母不吃中文字体里的西里尔字形（错位/全角化）
@@ -502,7 +503,8 @@ function PdfJsPage({ doc, num, pageWidth, ratio, active }: {
         const page = await doc.getPage(num)
         if (!alive) { page.cleanup(); return }
         const base = page.getViewport({ scale: 1 })
-        const dpr = Math.min(window.devicePixelRatio || 1, 2)
+        // 手机/低端机降 DPR：PDF 页面按 CSS 宽度渲染，1x 已足够清晰，内存减半
+        const dpr = Math.min(window.devicePixelRatio || 1, getRenderSettings().maxDpr)
         const viewport = page.getViewport({ scale: (pageWidth * dpr) / base.width })
         const canvas = canvasRef.current
         if (!canvas) { page.cleanup(); return }

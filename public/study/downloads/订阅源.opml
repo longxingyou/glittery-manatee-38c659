@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<opml version="2.0">
+  <head>
+    <title>学习订阅源 v2（俄语 / 英文 / 化学材料）</title>
+    <dateCreated>Fri, 28 Nov 2026 01:00:00 +0800</dateCreated>
+  </head>
+  <body>
+    <outline text="俄语科学" title="俄语科学">
+      <outline type="rss" text="Элементы — новости науки" title="Элементы — новости науки" xmlUrl="https://elementy.ru/rss/news" htmlUrl="https://elementy.ru/"/>
+      <outline type="rss" text="N+1" title="N+1" xmlUrl="https://nplus1.ru/rss" htmlUrl="https://nplus1.ru/"/>
+      <outline type="rss" text="Наука и жизнь" title="Наука и жизнь" xmlUrl="https://nkj.ru/rss/" htmlUrl="https://nkj.ru/"/>
+      <outline type="rss" text="ChemPort" title="ChemPort" xmlUrl="https://www.chemport.ru/rss.xml" htmlUrl="https://www.chemport.ru/"/>
+    </outline>
+    <outline text="英文综合科学" title="英文综合科学">
+      <outline type="rss" text="ScienceDaily Chemistry" title="ScienceDaily Chemistry" xmlUrl="https://www.sciencedaily.com/rss/matter_energy/chemistry.xml" htmlUrl="https://www.sciencedaily.com/"/>
+      <outline type="rss" text="ScienceDaily Materials" title="ScienceDaily Materials" xmlUrl="https://www.sciencedaily.com/rss/matter_energy/materials_science.xml" htmlUrl="https://www.sciencedaily.com/"/>
+      <outline type="rss" text="Phys.org" title="Phys.org" xmlUrl="https://phys.org/rss-feed/" htmlUrl="https://phys.org/"/>
+      <outline type="rss" text="Quanta" title="Quanta" xmlUrl="https://www.quantamagazine.org/feed/" htmlUrl="https://www.quantamagazine.org/"/>
+      <outline type="rss" text="Knowable" title="Knowable" xmlUrl="https://knowablemagazine.org/rss" htmlUrl="https://knowablemagazine.org/"/>
+      <outline type="rss" text="Science News" title="Science News" xmlUrl="https://www.science.org/rss/news_current.xml" htmlUrl="https://www.science.org/"/>
+    </outline>
+    <outline text="化学与材料（前沿）" title="化学与材料（前沿）">
+      <outline type="rss" text="arXiv cond-mat.soft（软物质/高分子）" title="arXiv cond-mat.soft" xmlUrl="https://rss.arxiv.org/rss/cond-mat.soft" htmlUrl="https://arxiv.org/list/cond-mat.soft/recent"/>
+      <outline type="rss" text="arXiv physics.chem-ph（化学物理）" title="arXiv physics.chem-ph" xmlUrl="https://rss.arxiv.org/rss/physics.chem-ph" htmlUrl="https://arxiv.org/list/physics.chem-ph/recent"/>
+      <outline type="rss" text="arXiv cond-mat.mtrl-sci（材料科学）" title="arXiv cond-mat.mtrl-sci" xmlUrl="https://rss.arxiv.org/rss/cond-mat.mtrl-sci" htmlUrl="https://arxiv.org/list/cond-mat.mtrl-sci/recent"/>
+      <outline type="rss" text="Nature Materials" title="Nature Materials" xmlUrl="https://www.nature.com/nmat.rss" htmlUrl="https://www.nature.com/nmat/"/>
+      <outline type="rss" text="Nature Chemistry" title="Nature Chemistry" xmlUrl="https://www.nature.com/nchem.rss" htmlUrl="https://www.nature.com/nchem/"/>
+      <outline type="rss" text="Nature Reviews Materials" title="Nature Reviews Materials" xmlUrl="https://www.nature.com/natrevmats.rss" htmlUrl="https://www.nature.com/natrevmats/"/>
+    </outline>
+    <outline text="聚合物/塑料行业" title="聚合物/塑料行业">
+      <outline type="rss" text="PlasticsToday" title="PlasticsToday" xmlUrl="https://www.plasticstoday.com/rss.xml" htmlUrl="https://www.plasticstoday.com/"/>
+      <outline type="rss" text="Plastics Engineering (SPE)" title="Plastics Engineering (SPE)" xmlUrl="https://www.plasticsengineering.org/rss" htmlUrl="https://www.plasticsengineering.org/"/>
+    </outline>
+  </body>
+</opml>

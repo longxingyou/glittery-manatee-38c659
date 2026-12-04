@@ -1,0 +1,142 @@
+import { createFileRoute, Link } from '@tanstack/react-router'
+import { Bookmark, Clock3, Trash2 } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { useCatName, useLang, useT } from '@/lib/i18n'
+import {
+  clearHistory,
+  listBookmarks,
+  listHistory,
+  removeBookmark,
+  subscribeLocalReading,
+  type LocalReadingEntry,
+} from '@/lib/local-reading'
+
+export const Route = createFileRoute('/reading')({
+  component: RouteComponent,
+  head: () => ({ meta: [{ title: '阅读书架 · 笔记' }] }),
+})
+
+function RouteComponent() {
+  const t = useT()
+  const lang = useLang()
+  const catName = useCatName()
+  const dateLocale = lang === 'zh' ? 'zh-CN' : lang === 'ru' ? 'ru-RU' : 'en-US'
+  const [bookmarks, setBookmarks] = useState<LocalReadingEntry[]>([])
+  const [history, setHistory] = useState<LocalReadingEntry[]>([])
+  const [ready, setReady] = useState(false)
+
+  useEffect(() => {
+    const sync = () => {
+      setBookmarks(listBookmarks())
+      setHistory(listHistory())
+      setReady(true)
+    }
+    sync()
+    return subscribeLocalReading(sync)
+  }, [])
+
+  const stamp = (value?: number) => (value
+    ? new Date(value).toLocaleDateString(dateLocale, { month: 'short', day: 'numeric' })
+    : '')
+
+  return (
+    <div className="page-view">
+      <div className="tabs-row">
+        <div className="editor-tab active"><span className="md-icon">M↓</span>reading.md<span className="tab-dot" /></div>
+      </div>
+      <div className="article-scroll">
+        <article className="article-page">
+          <header className="article-header">
+            <h1>{t('reading.title')}</h1>
+            <p className="article-meta"><Clock3 size={14} />{t('reading.local.hint')}</p>
+          </header>
+
+          {!ready ? null : (
+            <>
+              <section className="reading-section" aria-labelledby="reading-bookmarks">
+                <div className="reading-section-head">
+                  <h2 id="reading-bookmarks"><Bookmark size={16} />{t('reading.bookmarks')}</h2>
+                  <span className="count-badge">{bookmarks.length}</span>
+                </div>
+                {bookmarks.length === 0 ? (
+                  <p className="reading-empty">{t('reading.empty.bookmarks')}</p>
+                ) : (
+                  <ul className="reading-list">
+                    {bookmarks.map((entry) => (
+                      <ReadingRow
+                        key={entry.slug}
+                        entry={entry}
+                        meta={`${entry.date}${entry.categories.length ? ` · ${entry.categories.map(catName).join(' · ')}` : ''}`}
+                        stamp={entry.savedAt ? `${t('reading.savedAt')} ${stamp(entry.savedAt)}` : ''}
+                        removeLabel={t('reading.remove')}
+                        onRemove={() => removeBookmark(entry.slug)}
+                      />
+                    ))}
+                  </ul>
+                )}
+              </section>
+
+              <section className="reading-section" aria-labelledby="reading-history">
+                <div className="reading-section-head">
+                  <h2 id="reading-history"><Clock3 size={16} />{t('reading.history')}</h2>
+                  <span className="count-badge">{history.length}</span>
+                  {history.length > 0 && (
+                    <button type="button" className="reading-clear" onClick={clearHistory}>
+                      <Trash2 size={12} />{t('reading.clear')}
+                    </button>
+                  )}
+                </div>
+                {history.length === 0 ? (
+                  <p className="reading-empty">{t('reading.empty.history')}</p>
+                ) : (
+                  <ul className="reading-list">
+                    {history.map((entry) => (
+                      <ReadingRow
+                        key={entry.slug}
+                        entry={entry}
+                        meta={`${entry.date}${entry.categories.length ? ` · ${entry.categories.map(catName).join(' · ')}` : ''}`}
+                        stamp={entry.readAt ? `${t('reading.readAt')} ${stamp(entry.readAt)}` : ''}
+                      />
+                    ))}
+                  </ul>
+                )}
+              </section>
+
+              <p className="reading-back">
+                <Link to="/">{t('reading.back')}</Link>
+              </p>
+            </>
+          )}
+        </article>
+      </div>
+    </div>
+  )
+}
+
+function ReadingRow({
+  entry,
+  meta,
+  stamp,
+  removeLabel,
+  onRemove,
+}: {
+  entry: LocalReadingEntry
+  meta: string
+  stamp: string
+  removeLabel?: string
+  onRemove?: () => void
+}) {
+  return (
+    <li className="reading-item">
+      <Link to="/posts/$slug" params={{ slug: entry.slug }} className="reading-link">
+        <span className="reading-title">{entry.title}</span>
+        <span className="reading-meta">{meta}{stamp ? ` · ${stamp}` : ''}</span>
+      </Link>
+      {onRemove && (
+        <button type="button" className="reading-remove" onClick={onRemove} title={removeLabel} aria-label={removeLabel}>
+          <Trash2 size={13} />
+        </button>
+      )}
+    </li>
+  )
+}

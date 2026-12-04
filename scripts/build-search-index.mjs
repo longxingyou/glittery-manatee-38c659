@@ -92,6 +92,8 @@ async function main() {
       translationKey: null,
       downloadable: data.download === true || data.download === 'true',
       author: data.author ? String(data.author) : '',
+      series: data.series ? String(data.series) : null,
+      seriesOrder: Number(data.seriesOrder) || 0,
     })
   }
   items.sort((a, b) => String(b.date).localeCompare(String(a.date)))

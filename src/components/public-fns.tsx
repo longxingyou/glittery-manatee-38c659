@@ -6,6 +6,9 @@ import { z } from 'zod'
 import { FileDown, Eye, Loader2, Lock, LockOpen } from 'lucide-react'
 import { useT } from '@/lib/i18n'
 import { previewKind, previewUiState } from '@/lib/preview'
+import { schedulePreviewWarmup } from '@/lib/preview-warmup'
+import { HoverReel, type ReelMedia } from '@/components/hover-reel'
+import type { PostConnections } from '@/lib/post-links'
 
 import {
   DEFAULT_SITE_DESCRIPTION,
@@ -130,13 +133,26 @@ export function AttachmentPreviewButton({
   const href = `/preview/${att.id}${token ? `?token=${encodeURIComponent(token)}` : ''}`
   if (ui === 'pending') {
     return (
-      <span className={`${className || ''} is-busy`} aria-disabled="true" title={t('preview.converting.hint')}>
+      <span
+        className={`${className || ''} is-busy`}
+        aria-disabled="true"
+        aria-busy="true"
+        aria-label={t('preview.converting.a11y', { name: att.filename })}
+        title={t('preview.converting.hint')}
+      >
         <Loader2 size={13} className="pv-spin-inline" />{t('preview.converting')}
       </span>
     )
   }
   return (
-    <a className={className} href={href} title={ui === 'failed' ? t('preview.failed.hint') : t('preview.open.hint')}>
+    <a
+      className={className}
+      href={href}
+      aria-label={ui === 'failed'
+        ? t('preview.retry.a11y', { name: att.filename })
+        : t('preview.open.a11y', { name: att.filename })}
+      title={ui === 'failed' ? t('preview.failed.hint') : t('preview.open.hint')}
+    >
       <Eye size={13} />{ui === 'failed' ? t('preview.retry') : t('preview.open')}
     </a>
   )
@@ -277,6 +293,83 @@ export const postAttachmentsFn = createServerFn({ method: 'GET' })
     return mod.listAttachmentsPublic(data.postSlug, { guestOnly: !user })
   })
 
+/**
+ * 当前构建的静态文章（无正文），用于合集页合并，避免 KV 里过期的静态元数据。
+ */
+export const staticPostsFn = createServerFn({ method: 'GET' })
+  .handler(async (): Promise<PostData[]> => {
+    const mod = await import('../../db/index.js')
+    return mod.listStaticPosts()
+  })
+
+/**
+ * 文章互链：引用 / 被引用 / 相关 / 上下篇。
+ * 只读搜索索引（KV 或构建期静态兜底），不额外查 Neon；索引缺失时返回空关系，
+ * 正文照常渲染。对于日常/工具/测试类文章，链接关系是“写到才出现”，不强制维护。
+ */
+export const postConnectionsFn = createServerFn({ method: 'GET' })
+  .inputValidator((input) => z.object({ slug: z.string().min(1).max(160) }).parse(input))
+  .handler(async ({ data }): Promise<PostConnections> => {
+    const mod = await import('../../db/index.js')
+    const { buildConnections } = await import('@/lib/post-links')
+    const [items, collections] = await Promise.all([
+      mod.readSearchIndexItems(),
+      mod.readPublicCollections(),
+    ])
+    const collection = collections.find((item) => item.postSlugs.includes(data.slug))
+    return buildConnections(
+      items,
+      data.slug,
+      collection ? { name: collection.name, slug: collection.slug, slugs: collection.postSlugs } : null,
+    )
+  })
+
+/** 公开合集（KV 缓存）：/series 与文章页合集导航共用 */
+export const publicCollectionsFn = createServerFn({ method: 'GET' })
+  .handler(async () => {
+    const mod = await import('../../db/index.js')
+    return mod.readPublicCollections()
+  })
+
+/** 后台合集列表：含每个合集的成员文章标题/日期/状态 */
+export const adminCollectionsFn = createServerFn({ method: 'GET' })
+  .handler(async () => {
+    const mod = await import('../../db/index.js')
+    await mod.requireAdmin()
+    return mod.listAdminCollections()
+  })
+
+export const saveCollectionFn = createServerFn({ method: 'POST' })
+  .inputValidator((input) => z.object({
+    id: z.number().int().positive().nullable().optional(),
+    name: z.string().trim().min(1).max(80),
+    description: z.string().max(600).nullable().optional(),
+  }).parse(input))
+  .handler(async ({ data }) => {
+    const mod = await import('../../db/index.js')
+    await mod.requireAdmin()
+    return mod.saveCollection(data)
+  })
+
+export const deleteCollectionFn = createServerFn({ method: 'POST' })
+  .inputValidator((input) => z.object({ id: z.number().int().positive() }).parse(input))
+  .handler(async ({ data }) => {
+    const mod = await import('../../db/index.js')
+    await mod.requireAdmin()
+    await mod.deleteCollection(data.id)
+  })
+
+export const setCollectionPostsFn = createServerFn({ method: 'POST' })
+  .inputValidator((input) => z.object({
+    id: z.number().int().positive(),
+    slugs: z.array(z.string().min(1).max(160)).max(500),
+  }).parse(input))
+  .handler(async ({ data }) => {
+    const mod = await import('../../db/index.js')
+    await mod.requireAdmin()
+    await mod.setCollectionPosts(data.id, data.slugs)
+  })
+
 /** /preview/$id 页面数据：门禁与附件下载同一套（登录 + 密码令牌） */
 export type AttachmentPreviewInfo = {
   authRequired?: boolean
@@ -396,6 +489,13 @@ export const publicServerFns = {
   getPublishedPostFn,
   adminPostPreviewFn,
   postAttachmentsFn,
+  postConnectionsFn,
+  publicCollectionsFn,
+  adminCollectionsFn,
+  saveCollectionFn,
+  deleteCollectionFn,
+  setCollectionPostsFn,
+  staticPostsFn,
   adminStatusFn,
   siteContentFn,
   postEggMetaFn,
@@ -446,6 +546,13 @@ export function AttachmentPanel({ postSlug }: { postSlug: string }) {
   // checking 阶段（adminStatus 探测中）不发起，避免无意义请求
   React.useEffect(() => { if (auth !== 'checking') void load() }, [auth, load])
 
+  // 首屏后按附件类型空闲预热重预览器：PDF/Office 预热 pdfjs，
+  // 思维导图预热 markmap，Markdown 在高端机预热 mermaid。
+  React.useEffect(() => {
+    if (!items?.length) return
+    return schedulePreviewWarmup(items.map((item) => item.filename))
+  }, [items])
+
   const tryUnlock = async (att: AttachmentPublic) => {
     const pwd = passwordInputs[att.id] || ''
     if (!pwd) { alert(t('attach.err.pwd.empty')); return }
@@ -460,6 +567,18 @@ export function AttachmentPanel({ postSlug }: { postSlug: string }) {
       setTokens((m) => ({ ...m, [att.id]: data.token as string }))
     } catch (e) { alert(e instanceof Error ? e.message : t('attach.err.check')) }
     finally { setBusy(null) }
+  }
+
+  const reelFor = (att: AttachmentPublic): ReelMedia | null => {
+    const token = tokens[att.id]
+    if (att.locked && !token) return null
+    const kind = previewKind(att.filename)
+    if (kind !== 'image' && kind !== 'video') return null
+    return {
+      kind,
+      src: `/preview/${att.id}${token ? `?token=${encodeURIComponent(token)}` : ''}`,
+      alt: att.filename,
+    }
   }
 
   // 未登录且确认没有任何「游客可见」附件时，保留登录引导（与改造前观感一致）。
@@ -491,7 +610,7 @@ export function AttachmentPanel({ postSlug }: { postSlug: string }) {
       {items === null ? <div className="skeleton-list" /> : (
         <ul className="attach-list public">
           {items.map((att) => (
-            <li key={att.id} className="attach-row">
+            <HoverReel key={att.id} className="attach-row" media={reelFor(att)}>
               <div className="attach-main">
                 <div className="attach-icon">{att.locked ? <Lock size={18} /> : <FileDown size={18} />}</div>
                 <div className="attach-meta">
@@ -551,7 +670,7 @@ export function AttachmentPanel({ postSlug }: { postSlug: string }) {
                   </>
                 )}
               </div>
-            </li>
+            </HoverReel>
           ))}
         </ul>
       )}

@@ -1,6 +1,6 @@
 import { drizzle } from 'drizzle-orm/neon-http'
 import { neon } from '@neondatabase/serverless'
-import { desc, eq, sql, and, ne, inArray, isNull, ilike } from 'drizzle-orm'
+import { asc, desc, eq, sql, and, ne, inArray, isNull, ilike } from 'drizzle-orm'
 import { getCookie } from '@tanstack/react-start/server'
 import { allPosts } from 'content-collections'
 
@@ -29,6 +29,7 @@ import {
   gwPreviewDeleteUrl,
 } from '../src/lib/attachment-store.js'
 import { isConvertibleForPreview } from '../src/lib/preview.js'
+import { extractPostSlugs } from '../src/lib/post-links.js'
 import {
   DEFAULT_SITE_DESCRIPTION,
   DEFAULT_SITE_TITLE,
@@ -42,6 +43,7 @@ import {
   type PostStatus,
   type SiteSettings,
   isPostLanguage,
+  slugify,
 } from '../src/lib/utils.js'
 
 export { schema }
@@ -311,6 +313,8 @@ const schemaStatements = [
       translation_key TEXT,
       downloadable BOOLEAN NOT NULL DEFAULT FALSE,
       author TEXT,
+      series TEXT,
+      series_order INTEGER NOT NULL DEFAULT 0,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ
     )`,
@@ -322,7 +326,11 @@ const schemaStatements = [
     sql`ALTER TABLE posts ADD COLUMN IF NOT EXISTS downloadable BOOLEAN NOT NULL DEFAULT FALSE`,
     // 既有库增量迁移：文章署名（幂等；NULL = 回落到站点默认作者）
     sql`ALTER TABLE posts ADD COLUMN IF NOT EXISTS author TEXT`,
+    // 既有库增量迁移：显式合集名与合集内顺序（幂等）
+    sql`ALTER TABLE posts ADD COLUMN IF NOT EXISTS series TEXT`,
+    sql`ALTER TABLE posts ADD COLUMN IF NOT EXISTS series_order INTEGER NOT NULL DEFAULT 0`,
     sql`CREATE INDEX IF NOT EXISTS posts_translation_key_idx ON posts (translation_key)`,
+    sql`CREATE INDEX IF NOT EXISTS posts_series_idx ON posts (series)`,
     sql`CREATE TABLE IF NOT EXISTS categories (
       id SERIAL PRIMARY KEY,
       name TEXT NOT NULL UNIQUE,
@@ -333,6 +341,22 @@ const schemaStatements = [
     // 既有库增量迁移：分类三语译名列（幂等）
     sql`ALTER TABLE categories ADD COLUMN IF NOT EXISTS name_en TEXT`,
     sql`ALTER TABLE categories ADD COLUMN IF NOT EXISTS name_ru TEXT`,
+    // 显式合集：独立实体 + 成员表（按 post_slug，兼容静态与 DB 文章）
+    sql`CREATE TABLE IF NOT EXISTS collections (
+      id SERIAL PRIMARY KEY,
+      slug TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      description TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ
+    )`,
+    sql`CREATE TABLE IF NOT EXISTS collection_posts (
+      collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+      post_slug TEXT NOT NULL,
+      position INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (collection_id, post_slug)
+    )`,
+    sql`CREATE INDEX IF NOT EXISTS collection_posts_post_slug_idx ON collection_posts (post_slug)`,
     sql`CREATE TABLE IF NOT EXISTS attachments (
       id SERIAL PRIMARY KEY,
       post_slug TEXT NOT NULL,
@@ -387,6 +411,11 @@ const schemaStatements = [
     sql`ALTER TABLE settings ADD COLUMN IF NOT EXISTS xdnmb_cookie_name TEXT`,
     sql`ALTER TABLE settings ADD COLUMN IF NOT EXISTS xdnmb_feed_uuid TEXT`,
     sql`ALTER TABLE settings ADD COLUMN IF NOT EXISTS xdnmb_tg_chat TEXT`,
+    // 小游戏「什么打败什么」的裁判配置（后台填写；空 key 时降级本地规则）
+    sql`ALTER TABLE settings ADD COLUMN IF NOT EXISTS beats_provider TEXT`,
+    sql`ALTER TABLE settings ADD COLUMN IF NOT EXISTS beats_base_url TEXT`,
+    sql`ALTER TABLE settings ADD COLUMN IF NOT EXISTS beats_model TEXT`,
+    sql`ALTER TABLE settings ADD COLUMN IF NOT EXISTS beats_api_key TEXT`,
     // X 岛收藏 / 订阅（串 ID 为全局递增大整数）
     sql`CREATE TABLE IF NOT EXISTS xdnmb_favs (
       id BIGINT PRIMARY KEY,
@@ -668,6 +697,10 @@ const DEFAULT_ADMIN_SETTINGS: AdminSettings = {
   customCss: '',
   adminEmails: '',
   bannedWords: '',
+  beatsProvider: 'openai',
+  beatsBaseUrl: '',
+  beatsModel: '',
+  beatsApiKey: '',
 }
 
 async function degradedAdminSettings(): Promise<AdminSettings> {
@@ -703,6 +736,10 @@ export async function getAdminSettings(): Promise<AdminSettings> {
       customCss: row.customCss || '',
       adminEmails: row.adminEmails || '',
       bannedWords: row.bannedWords || '',
+      beatsProvider: asBeatsProvider(row.beatsProvider),
+      beatsBaseUrl: row.beatsBaseUrl || '',
+      beatsModel: row.beatsModel || '',
+      beatsApiKey: row.beatsApiKey || '',
     }
   } catch (e) {
     if (!degradedConfigured()) throw e
@@ -710,18 +747,58 @@ export async function getAdminSettings(): Promise<AdminSettings> {
   }
 }
 
+/** 裁判协议收敛到已知三种，未知值按 OpenAI 兼容处理 */
+export function asBeatsProvider(v: string | null | undefined): 'openai' | 'gemini' | 'anthropic' {
+  return v === 'gemini' || v === 'anthropic' ? v : 'openai'
+}
+
+/**
+ * 小游戏裁判配置（/api/beats 每轮读取）。
+ * 走 getSettingsRow 的 10s 短缓存：同一 isolate 内最多每 10s 读一次 Neon，
+ * 不额外消耗计算额度；DB 不可用时返回空配置，调用方回落到 env / 本地规则。
+ */
+export async function getBeatsLlmConfig(): Promise<{
+  provider: 'openai' | 'gemini' | 'anthropic'
+  baseUrl: string
+  model: string
+  apiKey: string
+}> {
+  try {
+    const row = await getSettingsRow()
+    return {
+      provider: asBeatsProvider(row.beatsProvider),
+      baseUrl: row.beatsBaseUrl || '',
+      model: row.beatsModel || '',
+      apiKey: row.beatsApiKey || '',
+    }
+  } catch {
+    return { provider: 'openai', baseUrl: '', model: '', apiKey: '' }
+  }
+}
+
+// ── 小游戏裁判配置（settings 四列；不落判定结果）──────────────────
+// 判定结果不进 Neon：游戏流量只读 settings 的 10 秒缓存配置，写路径完全不存在。
+
 export async function saveAdminSettings(input: AdminSettings, actor?: string) {
   if (actor) await requireAdminEmail(actor)
   else await requireAdmin()
   const trimmedTitle = input.siteTitle.trim().slice(0, 120)
   const trimmedDesc = input.siteDescription.trim().slice(0, 500)
   const trimmedBanned = input.bannedWords.trim().slice(0, 5000)
+  const beatsProvider = asBeatsProvider(input.beatsProvider)
+  const beatsBaseUrl = input.beatsBaseUrl.trim().slice(0, 300)
+  const beatsModel = input.beatsModel.trim().slice(0, 120)
+  const beatsApiKey = input.beatsApiKey.trim().slice(0, 500)
   const next: AdminSettings = {
     siteTitle: trimmedTitle || DEFAULT_SITE_TITLE,
     siteDescription: trimmedDesc || DEFAULT_SITE_DESCRIPTION,
     customCss: input.customCss.slice(0, 100_000),
     adminEmails: input.adminEmails.trim().slice(0, 2000),
     bannedWords: trimmedBanned,
+    beatsProvider,
+    beatsBaseUrl,
+    beatsModel,
+    beatsApiKey,
   }
   const saved = await withDegradedWrite(
     async () => {
@@ -734,6 +811,10 @@ export async function saveAdminSettings(input: AdminSettings, actor?: string) {
           customCss: input.customCss.slice(0, 100_000) || null,
           adminEmails: input.adminEmails.trim().slice(0, 2000) || null,
           bannedWords: trimmedBanned || null,
+          beatsProvider,
+          beatsBaseUrl: beatsBaseUrl || null,
+          beatsModel: beatsModel || null,
+          beatsApiKey: beatsApiKey || null,
           updatedAt: sql`NOW()`,
         })
         .onConflictDoUpdate({
@@ -744,6 +825,10 @@ export async function saveAdminSettings(input: AdminSettings, actor?: string) {
             customCss: input.customCss.slice(0, 100_000) || null,
             adminEmails: input.adminEmails.trim().slice(0, 2000) || null,
             bannedWords: trimmedBanned || null,
+            beatsProvider,
+            beatsBaseUrl: beatsBaseUrl || null,
+            beatsModel: beatsModel || null,
+            beatsApiKey: beatsApiKey || null,
             updatedAt: sql`NOW()`,
           },
         })
@@ -845,6 +930,10 @@ const EMPTY_SETTINGS_ROW = {
   bannedWords: null as string | null,
   tokenSecret: null as string | null,
   netShareEnabled: false,
+  beatsProvider: null as string | null,
+  beatsBaseUrl: null as string | null,
+  beatsModel: null as string | null,
+  beatsApiKey: null as string | null,
   updatedAt: new Date(),
 }
 
@@ -1144,6 +1233,8 @@ function mapStaticPost(p: {
   readingTime?: number
   download?: boolean
   author?: string
+  series?: string
+  seriesOrder?: number
 }): PostData {
   return {
     id: null,
@@ -1161,6 +1252,9 @@ function mapStaticPost(p: {
     translationKey: null,
     downloadable: p.download === true,
     author: resolveAuthor(p.author),
+    series: (p.series || '').trim() || null,
+    seriesOrder: Number(p.seriesOrder) || 0,
+    links: extractPostSlugs(p.content),
   }
 }
 
@@ -1177,6 +1271,8 @@ type DbPostRow = {
   translationKey: string | null
   downloadable?: boolean | null
   author?: string | null
+  series?: string | null
+  seriesOrder?: number | null
   createdAt: Date | string
   updatedAt: Date | string | null
 }
@@ -1198,6 +1294,8 @@ function mapDbPost(row: DbPostRow): PostData {
     translationKey: row.translationKey || null,
     downloadable: row.downloadable === true,
     author: resolveAuthor(row.author),
+    series: (row.series || '').trim() || null,
+    seriesOrder: Number(row.seriesOrder) || 0,
   }
 }
 
@@ -1222,6 +1320,8 @@ export async function listDbPosts(includeDrafts = true, includeContent = false, 
     translationKey: schema.posts.translationKey,
     downloadable: schema.posts.downloadable,
     author: schema.posts.author,
+    series: schema.posts.series,
+    seriesOrder: schema.posts.seriesOrder,
     createdAt: schema.posts.createdAt,
     updatedAt: schema.posts.updatedAt,
   }
@@ -1491,7 +1591,11 @@ export async function refreshSearchIndex(force = false, timeoutMs = 10_000): Pro
       posts: allPosts.map(mapStaticPost),
       dbOk: false,
     }))
-    const items = posts.map((p) => ({ ...p, content: (p.content || '').slice(0, SEARCH_INDEX_MAX_CONTENT) }))
+    const items = posts.map((p) => ({
+      ...p,
+      content: (p.content || '').slice(0, SEARCH_INDEX_MAX_CONTENT),
+      links: extractPostSlugs(p.content || ''),
+    }))
     // DB 降级时不要把上一份完好索引覆盖成"仅静态"
     if (!dbOk) {
       const prev = await safeKvGet(kv, SEARCH_INDEX_KEY, true)
@@ -1509,8 +1613,236 @@ export async function refreshSearchIndex(force = false, timeoutMs = 10_000): Pro
   return searchIndexInflight
 }
 
+let searchIndexReadCache: { at: number; items: PostData[] } | null = null
+
+/**
+ * 只读搜索索引（不触发 DB 全量查询），供文章页“引用/被引用”使用。
+ * - 优先 KV 中的最新索引（含 DB 动态文章与已解析的 links）；
+ * - 未命中时退回构建期静态文章（content 为原始 Markdown，可现算 links）。
+ * 缺失索引不能让正文失败，因此这里永远返回一个可用数组。
+ */
+export async function readSearchIndexItems(): Promise<PostData[]> {
+  if (searchIndexReadCache && Date.now() - searchIndexReadCache.at < 60_000) {
+    return searchIndexReadCache.items
+  }
+  const kv = getEnv().SG_CACHE
+  const raw = await safeKvGet(kv, SEARCH_INDEX_KEY, true)
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as { items?: PostData[] }
+      if (Array.isArray(parsed.items) && parsed.items.length > 0) {
+        const items = parsed.items.map((p) => (
+          p.links ? p : { ...p, links: extractPostSlugs(p.content || '') }
+        ))
+        searchIndexReadCache = { at: Date.now(), items }
+        return items
+      }
+    } catch { /* 损坏则退回静态兜底 */ }
+  }
+  const items = allPosts.map(mapStaticPost)
+  searchIndexReadCache = { at: Date.now(), items }
+  return items
+}
+
 export async function listPublishedPosts(): Promise<PostData[]> {
   return (await listPublishedPostsDetailed()).posts
+}
+
+/**
+ * 仅构建期静态文章（去掉正文），供合集页即时合并。
+ * 静态文章随 Worker 一起部署，但 posts:published 的 KV 缓存可能还没过期；
+ * 合集页吃这份当前数据，能避免“刚给静态文章填了 series 却看不到”的困惑。
+ */
+export function listStaticPosts(): PostData[] {
+  return allPosts.map((post) => ({ ...mapStaticPost(post), content: '' }))
+}
+
+// ──────────────── 显式合集（/series） ────────────────
+const COLLECTIONS_KV_KEY = 'collections:public:v1'
+let collectionsKvCache: { at: number; data: PublicCollection[] } | null = null
+
+export type PublicCollection = {
+  id: number
+  slug: string
+  name: string
+  description: string | null
+  /** 已按 position 排好序的文章 slug */
+  postSlugs: string[]
+}
+
+export type CollectionPostRef = {
+  slug: string
+  title: string
+  summary: string
+  categories: string[]
+  date: string
+  status: PostStatus
+  source: 'db' | 'static'
+}
+
+export type AdminCollection = PublicCollection & {
+  posts: CollectionPostRef[]
+}
+
+async function queryCollections(): Promise<PublicCollection[]> {
+  const db = useDb()
+  const rows = await db
+    .select({
+      id: schema.collections.id,
+      slug: schema.collections.slug,
+      name: schema.collections.name,
+      description: schema.collections.description,
+    })
+    .from(schema.collections)
+    .orderBy(asc(schema.collections.name))
+  if (rows.length === 0) return []
+  const links = await db
+    .select({
+      collectionId: schema.collectionPosts.collectionId,
+      postSlug: schema.collectionPosts.postSlug,
+    })
+    .from(schema.collectionPosts)
+    .orderBy(asc(schema.collectionPosts.position), asc(schema.collectionPosts.postSlug))
+  const byCollection = new Map<number, string[]>()
+  for (const link of links) {
+    const list = byCollection.get(link.collectionId)
+    if (list) list.push(link.postSlug)
+    else byCollection.set(link.collectionId, [link.postSlug])
+  }
+  return rows.map((row) => ({
+    ...row,
+    description: row.description || null,
+    postSlugs: byCollection.get(row.id) || [],
+  }))
+}
+
+/** 公开合集：KV 缓存 → Neon；无 DB/KV 时返回空数组，不阻塞页面 */
+export async function readPublicCollections(): Promise<PublicCollection[]> {
+  if (collectionsKvCache && Date.now() - collectionsKvCache.at < 60_000) {
+    return collectionsKvCache.data
+  }
+  const kv = getEnv().SG_CACHE
+  const raw = await safeKvGet(kv, COLLECTIONS_KV_KEY, true)
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as PublicCollection[]
+      if (Array.isArray(parsed)) {
+        collectionsKvCache = { at: Date.now(), data: parsed }
+        return parsed
+      }
+    } catch { /* 损坏则回源 */ }
+  }
+  try {
+    await ensureSchema()
+    const data = await queryCollections()
+    collectionsKvCache = { at: Date.now(), data }
+    await safeKvPut(kv, COLLECTIONS_KV_KEY, JSON.stringify(data), 3600)
+    return data
+  } catch {
+    return []
+  }
+}
+
+function invalidateCollections(): void {
+  collectionsKvCache = null
+  void safeKvDelete(getEnv().SG_CACHE, COLLECTIONS_KV_KEY)
+}
+
+async function uniqueCollectionSlug(name: string): Promise<string> {
+  const base = slugify(name) || 'collection'
+  const db = useDb()
+  const rows = await db.select({ slug: schema.collections.slug }).from(schema.collections)
+  const used = new Set(rows.map((row) => row.slug))
+  if (!used.has(base)) return base
+  let index = 2
+  while (used.has(`${base}-${index}`)) index += 1
+  return `${base}-${index}`
+}
+
+export async function listAdminCollections(): Promise<{
+  collections: AdminCollection[]
+  posts: CollectionPostRef[]
+}> {
+  await ensureSchema()
+  const collections = await queryCollections()
+  const published = await listPublishedPostsDetailed()
+  const toRef = (post: PostData): CollectionPostRef => ({
+    slug: post.slug,
+    title: post.title,
+    summary: post.summary,
+    categories: post.categories,
+    date: post.date,
+    status: post.status,
+    source: post.source,
+  })
+  // 静态文章用当前构建覆盖缓存，避免刚新增的静态文章无法被加入合集
+  const allPosts = [
+    ...published.posts.filter((post) => post.source !== 'static'),
+    ...listStaticPosts(),
+  ].map(toRef)
+  const bySlug = new Map(allPosts.map((post) => [post.slug, post]))
+  return {
+    posts: allPosts,
+    collections: collections.map((collection) => ({
+      ...collection,
+      posts: collection.postSlugs
+        .map((slug) => bySlug.get(slug))
+        .filter((post): post is CollectionPostRef => !!post),
+    })),
+  }
+}
+
+export async function saveCollection(input: {
+  id?: number | null
+  name: string
+  description?: string | null
+}): Promise<{ id: number; slug: string }> {
+  await ensureSchema()
+  const name = input.name.trim().slice(0, 80)
+  if (!name) throw new Error('合集名不能为空。')
+  const description = (input.description || '').trim().slice(0, 600) || null
+  const db = useDb()
+  if (input.id) {
+    const rows = await db
+      .update(schema.collections)
+      .set({ name, description, updatedAt: sql`NOW()` })
+      .where(eq(schema.collections.id, input.id))
+      .returning({ id: schema.collections.id, slug: schema.collections.slug })
+    const row = rows[0]
+    if (!row) throw new Error('合集不存在或已被删除。')
+    invalidateCollections()
+    return row
+  }
+  const slug = await uniqueCollectionSlug(name)
+  const rows = await db
+    .insert(schema.collections)
+    .values({ slug, name, description })
+    .returning({ id: schema.collections.id, slug: schema.collections.slug })
+  const row = rows[0]
+  if (!row) throw new Error('创建合集失败。')
+  invalidateCollections()
+  return row
+}
+
+export async function deleteCollection(id: number): Promise<void> {
+  await ensureSchema()
+  await useDb().delete(schema.collections).where(eq(schema.collections.id, id))
+  invalidateCollections()
+}
+
+/** 整表替换合集成员与顺序（后台拖拽/上下移动后一次保存） */
+export async function setCollectionPosts(id: number, slugs: string[]): Promise<void> {
+  await ensureSchema()
+  const unique = [...new Set(slugs.map((slug) => slug.trim()).filter(Boolean))]
+  const db = useDb()
+  await db.delete(schema.collectionPosts).where(eq(schema.collectionPosts.collectionId, id))
+  if (unique.length > 0) {
+    await db.insert(schema.collectionPosts).values(
+      unique.map((postSlug, position) => ({ collectionId: id, postSlug, position })),
+    )
+  }
+  await db.update(schema.collections).set({ updatedAt: sql`NOW()` }).where(eq(schema.collections.id, id))
+  invalidateCollections()
 }
 
 async function queryPublishedPostFromDb(slug: string): Promise<PostData | null> {
@@ -1651,6 +1983,10 @@ export type PostSaveInput = {
   downloadable?: boolean
   /** 文章署名；空串/省略 = 回落站点默认作者（更新时省略则保持原值） */
   author?: string | null
+  /** 显式合集名；空串/省略 = 不属于任何合集 */
+  series?: string | null
+  /** 合集内顺序：越小越靠前；省略按 0 处理 */
+  seriesOrder?: number
 }
 
 async function savePostNeon(input: PostSaveInput): Promise<{ id: number; slug: string }> {
@@ -1669,6 +2005,8 @@ async function savePostNeon(input: PostSaveInput): Promise<{ id: number; slug: s
   const categories = Array.from(new Set(input.categories.map((c) => c.trim()).filter(Boolean))).slice(0, 20)
   const language: PostLanguage = isPostLanguage(input.language) ? input.language : 'zh'
   const translationKey = (input.translationKey || '').trim().slice(0, 160) || null
+  const series = (input.series || '').trim().slice(0, 80) || null
+  const seriesOrder = Math.max(0, Math.min(9999, Math.floor(Number(input.seriesOrder) || 0)))
 
   // 静态文章 slug 不可占用
   if (staticSlugs().has(slug) && !input.id) {
@@ -1734,6 +2072,8 @@ async function savePostNeon(input: PostSaveInput): Promise<{ id: number; slug: s
           translationKey,
           downloadable: input.downloadable === true,
           ...(input.author !== undefined ? { author: storedAuthor(input.author) } : {}),
+          series,
+          seriesOrder,
           updatedAt: sql`NOW()`,
         })
         .where(eq(schema.posts.id, input.id)),
@@ -1756,6 +2096,8 @@ async function savePostNeon(input: PostSaveInput): Promise<{ id: number; slug: s
       translationKey,
       downloadable: input.downloadable === true,
       author: storedAuthor(input.author),
+      series,
+      seriesOrder,
     })
     .returning({ id: schema.posts.id, slug: schema.posts.slug })
   await anchorPromise
@@ -1848,6 +2190,8 @@ function validatePostInput(input: PostSaveInput): {
   categories: string[]
   language: PostLanguage
   translationKey: string | null
+  series: string | null
+  seriesOrder: number
 } {
   const slug = input.slug
     .toLowerCase()
@@ -1865,14 +2209,16 @@ function validatePostInput(input: PostSaveInput): {
   }
   const language: PostLanguage = isPostLanguage(input.language) ? input.language : 'zh'
   const translationKey = (input.translationKey || '').trim().slice(0, 160) || null
+  const series = (input.series || '').trim().slice(0, 80) || null
+  const seriesOrder = Math.max(0, Math.min(9999, Math.floor(Number(input.seriesOrder) || 0)))
   if (staticSlugs().has(slug) && !input.id) {
     throw new Error(`该路径「${slug}」已被静态文章占用，请换一个。`)
   }
-  return { slug, title, categories, language, translationKey }
+  return { slug, title, categories, language, translationKey, series, seriesOrder }
 }
 
 async function savePostDegraded(input: PostSaveInput): Promise<{ id: number; slug: string }> {
-  const { slug, title, categories, language, translationKey } = validatePostInput(input)
+  const { slug, title, categories, language, translationKey, series, seriesOrder } = validatePostInput(input)
   const all = await degradedGet<PostData[]>(DEGRADED_POSTS_NS, [])
   if (all.some((p) => p.slug === slug && p.id !== input.id)) {
     throw new Error(`路径「${slug}」已存在，请换一个。`)
@@ -1898,6 +2244,8 @@ async function savePostDegraded(input: PostSaveInput): Promise<{ id: number; slu
     translationKey,
     downloadable: input.downloadable === true,
     author: resolveAuthor(input.author),
+    series,
+    seriesOrder,
   }
   let idx = input.id != null ? all.findIndex((p) => p.id === input.id) : all.findIndex((p) => p.slug === slug)
   if (idx >= 0) {
@@ -4949,6 +5297,10 @@ export async function snapshotToDegraded(modules: DegradedModule[]): Promise<Rec
       customCss: row.customCss || '',
       adminEmails: row.adminEmails || '',
       bannedWords: row.bannedWords || '',
+      beatsProvider: asBeatsProvider(row.beatsProvider),
+      beatsBaseUrl: row.beatsBaseUrl || '',
+      beatsModel: row.beatsModel || '',
+      beatsApiKey: row.beatsApiKey || '',
     }
     if (!(await degradedPut('settings', settings))) throw new Error('降级库写入失败。')
     out.settings = 1

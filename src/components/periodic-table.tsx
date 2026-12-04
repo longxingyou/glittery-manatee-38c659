@@ -18,6 +18,7 @@ import {
   layoutSpiralJanet, spiralArcPath, spiralPoint, spiralRho, spiralTheta,
   SPIRAL_PERIODS,
 } from '../lib/spiral'
+import { getRenderSettings } from '../lib/render-tier'
 
 // ──────────────────────────────────────────────
 // 两层语言：
@@ -972,6 +973,22 @@ function QuizModal({ uiLang, elLang, onClose, onSelect }: {
 // ──────────────────────────────────────────────
 // 主组件
 // ──────────────────────────────────────────────
+
+/** 已知有问题的移动浏览器：把「非视频元素」的 requestFullscreen 交给系统视频
+ *  全屏通道接管，进入后整页卡死、所有点击失效（小米自带浏览器实测复现）。
+ *  这里只排除这些厂商内核，其余浏览器照旧请求全屏以隐藏地址栏。 */
+const BROKEN_FS_UA = /MiuiBrowser|UCBrowser|MQQBrowser|QQBrowser|HuaweiBrowser|HonorBrowser|HeyTapBrowser|OppoBrowser|VivoBrowser|MZBrowser|SogouMobileBrowser|Quark|baidubrowser|baiduboxapp|QihooBrowser|MicroMessenger|AlipayClient|DingTalk|Weibo|XWEB/i
+
+/** 是否允许请求原生全屏（隐藏浏览器边框）。桌面端一律允许；移动端只信任
+ *  标准 Chromium / Firefox 内核，iOS Safari 等不支持该 API 的浏览器调用会自动落空。 */
+function canUseNativeFullscreen(): boolean {
+  if (typeof navigator === 'undefined') return false
+  const ua = navigator.userAgent
+  if (BROKEN_FS_UA.test(ua)) return false
+  if (!/Android|iPhone|iPad|iPod|Mobile/i.test(ua)) return true
+  return /Chrome\/|Firefox\/|SamsungBrowser\//i.test(ua)
+}
+
 export function PeriodicTable() {
   // ?el=Fe / ?el=26 深链：SSR 首帧就选中，刷新与分享后仍保持
   const routeSearch = useSearch({ strict: false }) as { el?: string }
@@ -1052,13 +1069,17 @@ export function PeriodicTable() {
     document.body.style.overflow = 'hidden'
     return () => { document.body.style.overflow = prev }
   }, [land])
+  // 原生全屏是唯一能隐藏手机浏览器地址栏的方式，但小米/MIUI 等国产内核会因
+  // 非视频元素的全屏请求卡死整页（见 canUseNativeFullscreen）。这里按内核分流：
+  // 安全浏览器照旧请求全屏，问题浏览器只做 CSS 旋转。
+  const allowNativeFullscreen = canUseNativeFullscreen()
   // 用系统手势退出全屏时同步退出横屏，避免留下一个空的定位面板
   React.useEffect(() => {
-    if (!land) return
+    if (!land || !allowNativeFullscreen) return
     const onFs = () => { if (!document.fullscreenElement) setLand(false) }
     document.addEventListener('fullscreenchange', onFs)
     return () => document.removeEventListener('fullscreenchange', onFs)
-  }, [land])
+  }, [land, allowNativeFullscreen])
   async function toggleLand() {
     if (land) {
       setLand(false)
@@ -1068,6 +1089,7 @@ export function PeriodicTable() {
       return
     }
     setLand(true)
+    if (!allowNativeFullscreen) return
     // 尽量隐藏地址栏；不支持（iOS）或被拒绝时忽略，CSS 旋转照样生效
     try { await document.documentElement.requestFullscreen?.() } catch { /* ignore */ }
   }
@@ -2974,8 +2996,14 @@ function ThreeAtomView({ el, paused, lang }: { el: Element; paused: boolean; lan
       const host = hostRef.current
       if (!host) { setPhase('idle'); return }
 
-      const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true, powerPreference: 'low-power' })
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
+      // 3D 原子模型是可选增强：低端机降 DPR/几何细分，高端机才开标准功耗
+      const renderSettings = getRenderSettings()
+      const renderer = new THREE.WebGLRenderer({
+        antialias: false,
+        alpha: true,
+        powerPreference: renderSettings.tier === 'high' ? 'default' : 'low-power',
+      })
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, renderSettings.maxDpr))
       renderer.setClearColor(0x000000, 0)
       host.appendChild(renderer.domElement)
 
@@ -3040,8 +3068,11 @@ function ThreeAtomView({ el, paused, lang }: { el: Element; paused: boolean; lan
           disposeObject(child)
         }
         const shells = parseShells(item.shells || '')
+        const sphereDetail = renderSettings.tier === 'high' ? 20 : renderSettings.tier === 'medium' ? 14 : 10
+        const ringSegments = renderSettings.tier === 'low' ? 48 : 72
+        const dotDetail = renderSettings.tier === 'low' ? 6 : 8
         const nucleus = new THREE.Mesh(
-          new THREE.SphereGeometry(0.2, 20, 20),
+          new THREE.SphereGeometry(0.2, sphereDetail, sphereDetail),
           new THREE.MeshStandardMaterial({ color: 0x5de4c7, emissive: 0x0f4a3f }),
         )
         root.add(nucleus)
@@ -3052,7 +3083,7 @@ function ThreeAtomView({ el, paused, lang }: { el: Element; paused: boolean; lan
           group.rotation.x = (i % 2 ? 1 : -1) * (0.22 + i * 0.05)
           group.rotation.z = i * 0.4
           const ring = new THREE.Mesh(
-            new THREE.TorusGeometry(radius, 0.008, 6, 72),
+            new THREE.TorusGeometry(radius, 0.008, 6, ringSegments),
             new THREE.MeshBasicMaterial({ color: 0x82aaff, transparent: true, opacity: 0.5 }),
           )
           ring.rotation.x = Math.PI / 2
@@ -3061,7 +3092,7 @@ function ThreeAtomView({ el, paused, lang }: { el: Element; paused: boolean; lan
           for (let k = 0; k < shown; k++) {
             const a = (k / shown) * Math.PI * 2
             const dot = new THREE.Mesh(
-              new THREE.SphereGeometry(0.045, 8, 8),
+              new THREE.SphereGeometry(0.045, dotDetail, dotDetail),
               new THREE.MeshStandardMaterial({ color: 0xd9e1ec }),
             )
             dot.position.set(Math.cos(a) * radius, 0, Math.sin(a) * radius)
@@ -3080,6 +3111,15 @@ function ThreeAtomView({ el, paused, lang }: { el: Element; paused: boolean; lan
 
   return (
     <div className="ru-atom3d">
+      {/* canvas 对读屏不可见，这里给出等价的文字模型摘要 */}
+      <p className="sr-only">
+        {uiText(
+          lang,
+          `3D 原子模型：${el.zh}（${el.sym}），原子序数 ${el.z}，电子壳层 ${el.shells || '—'}。`,
+          `3D atom model: ${el.en} (${el.sym}), atomic number ${el.z}, shells ${el.shells || '—'}.`,
+          `3D-модель атома: ${el.ru} (${el.sym}), атомный номер ${el.z}, оболочки ${el.shells || '—'}.`,
+        )}
+      </p>
       <div className="ru-atom3d-host" ref={hostRef} aria-hidden="true" />
       {phase !== 'ready' && (
         <div className="ru-atom3d-gate">

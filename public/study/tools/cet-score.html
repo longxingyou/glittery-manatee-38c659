@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="UTF-8"><title>CET 估分器</title>
+<style>
+ body{background:#f6f2ea;color:#1c1b18;font:15px/1.7 "Noto Sans SC",sans-serif;padding:28px;max-width:780px;margin:0 auto}
+ h1{font-family:"Noto Serif SC",serif;font-size:24px}
+ .row{display:flex;gap:14px;flex-wrap:wrap;margin:10px 0}
+ .col{flex:1;min-width:160px}
+ label{font-size:12px;color:#6b6459}
+ input{padding:7px;border:1px solid #d8d0c2;width:100%;background:#fffdf8;font:inherit}
+ button{padding:8px 16px;border:1px solid #1c1b18;background:#1c1b18;color:#f6f2ea;cursor:pointer;font:inherit}
+ .out{border:1px solid #d8d0c2;background:#fffdf8;padding:16px;margin-top:16px}
+ .big{font-size:44px;font-family:"Noto Serif SC",serif}
+ .hint{font-size:12px;color:#6b6459;margin-top:8px;line-height:1.7}
+ table{border-collapse:collapse;width:100%;margin-top:10px;font-size:13px}
+ td,th{border-bottom:1px solid #e2dacb;padding:6px 4px;text-align:left}
+</style></head><body>
+<h1>CET 估分器（粗略）</h1>
+<p class="hint">官方分值结构：听力 35%（248.5）、阅读 35%（248.5）、写作 15%（106.5）、翻译 15%（106.5）。
+真实成绩经常模转换，与这里会有出入，仅用于判断大致区间。</p>
+<div class="row"><div class="col"><label>听力答对题数</label><input id="lC" type="number" value="0" min="0"></div>
+<div class="col"><label>听力总题数</label><input id="lT" type="number" value="25" min="1"></div></div>
+<div class="row"><div class="col"><label>阅读答对题数</label><input id="rC" type="number" value="0" min="0"></div>
+<div class="col"><label>阅读总题数</label><input id="rT" type="number" value="30" min="1"></div></div>
+<div class="row"><div class="col"><label>写作（0–15）</label><input id="w" type="number" value="8" min="0" max="15"></div>
+<div class="col"><label>翻译（0–15）</label><input id="t" type="number" value="8" min="0" max="15"></div></div>
+<button onclick="calc()">估算</button>
+<div class="out"><div>总分（估算）：<span class="big" id="total">—</span> / 710</div>
+<table id="detail"></table><div class="hint" id="tip"></div></div>
+<script>
+var clamp=function(v,a,b){return Math.min(b,Math.max(a,v))};
+function calc(){
+ var lc=+document.getElementById('lC').value,lt=+document.getElementById('lT').value||1;
+ var rc=+document.getElementById('rC').value,rt=+document.getElementById('rT').value||1;
+ var w=clamp(+document.getElementById('w').value,0,15),t=clamp(+document.getElementById('t').value,0,15);
+ var L=248.5*clamp(lc/lt,0,1),R=248.5*clamp(rc/rt,0,1),W=106.5*(w/15),T=106.5*(t/15);
+ var total=Math.round(L+R+W+T);
+ document.getElementById('total').textContent=total;
+ document.getElementById('detail').innerHTML=
+  '<tr><th>部分</th><th>估算分</th><th>满分</th></tr>'+
+  '<tr><td>听力</td><td>'+L.toFixed(1)+'</td><td>248.5</td></tr>'+
+  '<tr><td>阅读</td><td>'+R.toFixed(1)+'</td><td>248.5</td></tr>'+
+  '<tr><td>写作</td><td>'+W.toFixed(1)+'</td><td>106.5</td></tr>'+
+  '<tr><td>翻译</td><td>'+T.toFixed(1)+'</td><td>106.5</td></tr>';
+ var tip='';
+ if(total>=425)tip='按估算已过 425 线；真实换算会浮动，继续刷真题。';
+ else if(total>=400)tip='接近 425，重点补最弱的一项（通常是听力或阅读）。';
+ else tip='距离 425 还有差距，先把词汇和精听补上。';
+ document.getElementById('tip').textContent=tip;
+}
+calc();
+</script></body></html>

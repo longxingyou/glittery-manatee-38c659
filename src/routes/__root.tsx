@@ -11,7 +11,8 @@ import { getPublicOrigin } from '@/lib/server-env'
 import { I18nProvider, setCategoryLabels, useT } from '@/lib/i18n'
 import { initFontPrefs } from '@/lib/font-prefs'
 
-const themeScript = `(function(){try{var t=localStorage.getItem('theme');document.documentElement.dataset.theme=t||(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark')}catch(e){document.documentElement.dataset.theme='dark'}})()`
+// 7:00–19:00 视为白天；显式 dark/light 优先，auto 按本地时间，未选择时跟随系统
+const themeScript = `(function(){try{var s=localStorage.getItem('theme');var h=new Date().getHours();var auto=h>=7&&h<19?'light':'dark';var t=s==='dark'||s==='light'?s:(s==='auto'?auto:(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'));document.documentElement.dataset.theme=t}catch(e){document.documentElement.dataset.theme='dark'}})()`
 
 // 首帧前同步字体偏好属性（CSS 字体文件随后按需加载，font-display:swap 保证先出字、不变空白）
 const fontScript = `(function(){try{var v=localStorage.getItem('sg-font-pref');var ok={'zh-sans':1,'zh-serif':1,'zh-wenkai':1,'zh-smiley':1,'zh-kuaile':1,'zh-mashan':1,'zh-lisu':1,'en-inter':1,'en-lora':1,'en-playfair':1,'en-syne':1,'en-caveat':1,'ru-inter':1,'ru-manrope':1,'ru-ptserif':1,'ru-yeseva':1,'ru-marck':1};if(v&&ok[v])document.documentElement.setAttribute('data-font',v)}catch(e){}})()`
@@ -388,6 +389,9 @@ function RootComponent() {
   const { settings, categories, dbDegraded } = Route.useLoaderData()
   const loc = useLocation()
   const inAdmin = loc.pathname.startsWith('/admin') || loc.pathname === '/mt-setup'
+  // /play/* 是小游戏中心内嵌的第一方游戏页：不套 SiteShell，
+  // 否则弹窗里会再出现一整套工作台 chrome（标题栏/侧栏/状态栏）
+  const bareLayout = inAdmin || loc.pathname.startsWith('/play/')
   // 导航进度条：isLoading 比 status==='pending' 更可靠（pending 状态在某些边缘场景下不会复位）
   const routerLoading = useRouterState({ select: (s) => s.isLoading })
   const [showBar, setShowBar] = useState(false)
@@ -463,7 +467,7 @@ function RootComponent() {
     }
   }
 
-  if (inAdmin) {
+  if (bareLayout) {
     return (
       <>
         <NavProgressBar active={showBar} />

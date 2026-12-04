@@ -774,6 +774,11 @@ async function settingsUpdate(body: Record<string, unknown>, bot: BotUser) {
     customCss: p.data.customCss ?? current.customCss,
     adminEmails: p.data.adminEmails ?? current.adminEmails,
     bannedWords: p.data.bannedWords ?? current.bannedWords,
+    // 裁判配置不经 bot 修改：原样透传，避免保存设置时被清空
+    beatsProvider: current.beatsProvider,
+    beatsBaseUrl: current.beatsBaseUrl,
+    beatsModel: current.beatsModel,
+    beatsApiKey: current.beatsApiKey,
   }, bot.email)
   return { ok: true, settings: saved }
 }

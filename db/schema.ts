@@ -56,6 +56,8 @@ export const posts = pgTable(
     translationKey: text('translation_key'), // 同一篇文章的多语言版本共享此键（通常取原文 slug）
     downloadable: boolean('downloadable').notNull().default(false), // 访客可见的下载/导出入口开关
     author: text('author'), // 文章署名；空 = 回落到站点默认作者
+    series: text('series'), // 显式合集名；空 = 不属于任何合集
+    seriesOrder: integer('series_order').notNull().default(0), // 合集内顺序：越小越靠前
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }),
   },
@@ -212,6 +214,11 @@ export const settings = pgTable('settings', {
   xdnmbCookieName: text('xdnmb_cookie_name'), // 饼干显示名（7 位红叉 ID，识别"我的发言"用）
   xdnmbFeedUuid: text('xdnmb_feed_uuid'), // X 岛订阅 ID（官方 Api/feed 用的 uuid，与饼干独立；首次打开设置自动生成）
   xdnmbTgChat: text('xdnmb_tg_chat'), // X 岛订阅更新推送到的 Telegram chat_id
+  // 小游戏「什么打败什么」的裁判配置（后台可改；key 为空时降级为本地规则）
+  beatsProvider: text('beats_provider'), // openai | gemini | anthropic
+  beatsBaseUrl: text('beats_base_url'),
+  beatsModel: text('beats_model'),
+  beatsApiKey: text('beats_api_key'),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 })
 
@@ -286,4 +293,30 @@ export const netShareBindings = pgTable(
     lastUsedAt: timestamp('last_used_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index('net_share_bindings_link_idx').on(table.linkId)],
+)
+
+// 显式合集（/series）。合集独立于文章存在，成员按 post_slug 记录，
+// 因此静态文章也能加入，不需要改 frontmatter 或重新部署。
+export const collections = pgTable('collections', {
+  id: serial('id').primaryKey(),
+  slug: text('slug').notNull().unique(), // 稳定 URL slug；改名不改 slug
+  name: text('name').notNull(),
+  description: text('description'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }),
+})
+
+export const collectionPosts = pgTable(
+  'collection_posts',
+  {
+    collectionId: integer('collection_id')
+      .notNull()
+      .references(() => collections.id, { onDelete: 'cascade' }),
+    postSlug: text('post_slug').notNull(),
+    position: integer('position').notNull().default(0),
+  },
+  (table) => [
+    primaryKey({ columns: [table.collectionId, table.postSlug] }),
+    index('collection_posts_post_slug_idx').on(table.postSlug),
+  ],
 )

@@ -63,12 +63,14 @@ const CONTENT_SECURITY_POLICY = [
   // （VPS/Koyeb/Cloudflare Tunnel 域名），其 origin 由 TG_GATEWAY_URL
   // 动态追加，见 buildSecurityHeaders()。
   // gcore.jsdelivr.net：X 岛编辑器内置芦苇娘 GIF 贴纸的图床（点选后需 fetch 为 blob 作为图片附件发送）
-  "connect-src 'self' https://cloudflareinsights.com https://static.cloudflareinsights.com https://*.hf.space https://gcore.jsdelivr.net",
+  // blob: 供 GLTFLoader 读取模型内嵌贴图时创建的 blob URL（阅读小屋桌宠）
+  "connect-src 'self' blob: https://cloudflareinsights.com https://static.cloudflareinsights.com https://*.hf.space https://gcore.jsdelivr.net",
   // 俄语工具箱神经语音：/api/tts 同源反代网关 mp3 供 <audio> 播放（手机无本地俄语 TTS）。
   // 网关 origin 由 TG_GATEWAY_URL 在 buildSecurityHeaders() 里动态追加；
   // B站 html5 直链（platform=html5，无 Referer 鉴权，仅校验浏览器 UA）：
   // *.bilivideo.com 常规节点；*.akamaized.net 为 force_host 时可能出现的 Akamai 节点
-  "media-src 'self' blob: https://*.bilivideo.com https://*.akamaized.net",
+  // fgws3-ocloud.ihep.ac.cn：阅读小屋「资料库」的 OSCA 静态 MP4 / VTT 直链
+  "media-src 'self' blob: https://*.bilivideo.com https://*.akamaized.net https://fgws3-ocloud.ihep.ac.cn",
   `frame-src 'self' blob: ${[...GAME_FRAME_ORIGINS, ...VIDEO_FRAME_ORIGINS].join(' ')}`,
   "frame-ancestors 'none'",
   "base-uri 'self'",
@@ -150,8 +152,23 @@ function withSecurityHeaders(response: Response, request: Request): Response {
   const headers = new Headers(response.headers)
   const url = new URL(request.url)
   const isEgg = url.pathname.startsWith('/egg/')
+  // 后台学习中心的 CET 工具通过 /api/study?file=... 内嵌：允许同源 iframe，
+  // 其余安全头保持默认；工具是本地静态 HTML，内联脚本/样式即可运行。
+  const isStudyFrame = url.pathname === '/api/study' && (url.searchParams.get('file') || '').includes('/tools/')
   for (const [name, value] of Object.entries(buildSecurityHeaders(isEgg))) {
     headers.set(name, value)
+  }
+  // 第一方小游戏页（/play/*）由小游戏中心以同源 iframe 内嵌：
+  // 需把默认的「拒绝一切嵌入」放宽到同源。第三方站点仍无法嵌入本站。
+  if (url.pathname.startsWith('/play/')) {
+    headers.set('X-Frame-Options', 'SAMEORIGIN')
+    const csp = headers.get('Content-Security-Policy')
+    if (csp) headers.set('Content-Security-Policy', csp.replace(/frame-ancestors 'none'/, "frame-ancestors 'self'"))
+  }
+  if (isStudyFrame) {
+    headers.set('X-Frame-Options', 'SAMEORIGIN')
+    headers.set('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'")
+    headers.set('X-Robots-Tag', 'noindex, nofollow')
   }
   // 后台（含访客门禁卡）不允许搜索引擎收录
   if (isAdminPagePath(url.pathname)) {
@@ -184,7 +201,10 @@ function withSecurityHeaders(response: Response, request: Request): Response {
   const isPreviewPage = url.pathname.startsWith('/preview/')
   const isOk = response.status >= 200 && response.status < 300
   const dbDegraded = response.headers.get('X-DB-Degraded') === '1'
-  if (isHtml && isPreviewPage) {
+  if (isStudyFrame) {
+    headers.set('Cache-Control', 'private, max-age=300')
+    headers.set('X-Robots-Tag', 'noindex, nofollow')
+  } else if (isHtml && isPreviewPage) {
     headers.set('Cache-Control', 'private, no-store, must-revalidate')
     headers.set('X-Robots-Tag', 'noindex, nofollow')
   } else if (isHtml && isElementDeepLink) {
@@ -377,6 +397,8 @@ export default {
       url.pathname.startsWith('/audio/') ||
       // /labs/*：单文件交互教学工具（化学命名法实验室），以同源 iframe 承载
       url.pathname.startsWith('/labs/') ||
+      // /models/*：阅读小屋的 glTF 桌宠模型（.glb 不在下面的扩展名白名单里）
+      url.pathname.startsWith('/models/') ||
       url.pathname === '/sw.js' ||
       // 构建期搜索索引（静态文章全文），由 scripts/build-search-index.mjs 生成
       url.pathname === '/search-index.json' ||
@@ -404,7 +426,7 @@ export default {
           } else if (url.pathname.startsWith('/labs/')) {
             // 教学工具更新较频繁，且体量大：短缓存，避免发布后长时间看到旧版
             headers.set('Cache-Control', 'public, max-age=1800')
-          } else if (url.pathname.startsWith('/elements/') || url.pathname.startsWith('/audio/')) {
+          } else if (url.pathname.startsWith('/elements/') || url.pathname.startsWith('/audio/') || url.pathname.startsWith('/models/')) {
             // 元素图片/发音随构建发布，文件名稳定但内容极少变：CF 侧可长缓存
             headers.set('Cache-Control', 'public, max-age=86400, s-maxage=604800')
             headers.set('Cloudflare-CDN-Cache-Control', 'public, max-age=604800')
@@ -433,7 +455,10 @@ export default {
       // /egg/ 是彩蛋原始 HTML 出口（handler 自带缓存策略），不走资产直出。
       // ?el= 元素深链的 SSR 内容随参数变化，快照直出会丢掉选中态，必须走 SSR。
       const isElDeepLinkAsset = url.pathname === '/periodic-table' && url.searchParams.has('el')
-      if (env.ASSETS && request.method === 'GET' && !isAdminPagePath(url.pathname) && !url.pathname.startsWith('/egg/') && !url.pathname.startsWith('/preview/') && url.searchParams.get('preview') !== '1' && !isElDeepLinkAsset) {
+      // /play/ 是第一方小游戏页：响应头需放宽到 frame-ancestors 'self'（供小游戏中心内嵌），
+      // 且不能走快照直出/HTML 三级缓存，否则会拿到默认的 DENY 头而被浏览器拦掉。
+      const isPlayPage = url.pathname.startsWith('/play/')
+      if (env.ASSETS && request.method === 'GET' && !isAdminPagePath(url.pathname) && !url.pathname.startsWith('/egg/') && !url.pathname.startsWith('/preview/') && !isPlayPage && url.searchParams.get('preview') !== '1' && !isElDeepLinkAsset) {
         try {
           // ASSETS 绑定对干净 URL（/periodic-table → periodic-table.html）的支持不一致：
           // 部分版本只认精确路径，导致快照文件虽已上传却返回 404、落回 SSR。
@@ -472,7 +497,7 @@ export default {
       // 表现为「点了没反应 / 又回到说明页 / 加载很慢」——必须整体绕过 HTML 缓存。
       const isFeedOrSitemap = url.pathname === '/rss.xml' || url.pathname === '/sitemap.xml'
       const cacheableHtml =
-        acceptsHtml && !isFeedOrSitemap && !isElDeepLinkAsset && !isAdminPagePath(url.pathname) && !url.pathname.startsWith('/api/') && !url.pathname.startsWith('/egg/') && !url.pathname.startsWith('/preview/')
+        acceptsHtml && !isFeedOrSitemap && !isElDeepLinkAsset && !isPlayPage && !isAdminPagePath(url.pathname) && !url.pathname.startsWith('/api/') && !url.pathname.startsWith('/egg/') && !url.pathname.startsWith('/preview/')
       const kv = env.SG_CACHE
       // 缓存键含构建版本：新构建读不到旧外壳（见 HTML_CACHE_VERSION 注释）
       const htmlCacheKey = `html:${HTML_CACHE_VERSION}:${url.pathname}`
@@ -518,6 +543,7 @@ export default {
         !isAdminPagePath(url.pathname) &&
         !url.pathname.startsWith('/egg/') &&
         !url.pathname.startsWith('/preview/') &&
+        !isPlayPage &&
         url.searchParams.get('preview') !== '1' &&
         !isElDeepLinkAsset
       let response: Response

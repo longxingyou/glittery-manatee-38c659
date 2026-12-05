@@ -228,6 +228,26 @@ async function handleGet(url: URL): Promise<Response> {
       const tracked = await dbApi.getXdnmbTrackedIds()
       return Response.json({ ok: true, ...tracked }, { headers: PRIVATE_HEADERS })
     }
+    case 'index_search': {
+      // 本地索引搜索：rid=回帖号反查父串；q=关键词全文搜索
+      // 解决 >>No.xxx 直跳（X岛 API 无法从楼层号反查父串）与全论坛搜索
+      const rid = (url.searchParams.get('rid') || '').trim()
+      const q = (url.searchParams.get('q') || '').trim()
+      if (rid) {
+        if (!/^\d{1,12}$/.test(rid)) return jsonError('非法的楼层 ID。')
+        const hit = await dbApi.findXdnmbThreadByPostId(Number(rid))
+        return Response.json({ ok: true, rid: Number(rid), hit }, { headers: PRIVATE_HEADERS })
+      }
+      if (!q) return jsonError('请输入搜索关键词。')
+      if (q.length > 100) return jsonError('关键词过长。')
+      const hits = await dbApi.searchXdnmbIndex(q, 50)
+      return Response.json({ ok: true, query: q, hits }, { headers: SHORT_CACHE_HEADERS })
+    }
+    case 'index_stats': {
+      // 本地索引覆盖量统计（前端显示"已索引 N 串 / M 楼"）
+      const stats = await dbApi.getXdnmbIndexStats()
+      return Response.json({ ok: true, ...stats }, { headers: SHORT_CACHE_HEADERS })
+    }
     default:
       return jsonError('未知的 X 岛动作。', 404)
   }

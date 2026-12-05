@@ -109,6 +109,22 @@ export interface ServerEnv {
   BEATS_LLM_MODEL?: string
   /** Cloudflare 静态资源 binding（用于给后台学习资料做鉴权下载） */
   ASSETS?: { fetch(input: RequestInfo): Promise<Response> }
+  /**
+   * X岛本地搜索索引（D1）：主站只读 search/find/stats，
+   * 爬虫 Worker 用同名 binding 读写同一库。未配置时相关功能回退外部搜索。
+   */
+  XDNMB_DB?: D1Database
+}
+
+/** Cloudflare D1 数据库的最小类型（避免依赖 @cloudflare/workers-types 全局） */
+interface D1Database {
+  prepare(sql: string): {
+    bind(...values: unknown[]): {
+      first<T = unknown>(): Promise<T | null>
+      all<T = unknown>(): Promise<{ results?: T[]; success: boolean }>
+      run(): Promise<{ success: boolean; meta?: { changes?: number } }>
+    }
+  }
 }
 
 /** Cloudflare Workers KV 命名空间的最小类型（避免依赖 @cloudflare/workers-types 全局） */

@@ -20,6 +20,13 @@ import {
   type DegradedMode,
 } from './degraded.js'
 import { getEnv, getWorkerOrigin, runInBackground } from '../src/lib/server-env.js'
+import {
+  searchXdnmbIndexD1,
+  findXdnmbThreadByPostIdD1,
+  getXdnmbIndexStatsD1,
+  settingsSetUserhashD1,
+  type D1Database as XdnmbD1Database,
+} from './d1.js'
 import { TtlCache, safeKvGet, safeKvPut, safeKvDelete, edgeCacheDelete } from '../src/lib/cache.js'
 import {
   deleteAttachmentFiles,
@@ -4923,6 +4930,39 @@ export async function setXdnmbUserhash(v: string): Promise<void> {
       await queueXdnmbPending({ t: 'settings', field: 'userhash', value: userhash })
     },
   )
+  // 双写 D1 settings：爬虫 Worker 从 D1 读 userhash，不依赖 Neon
+  const d1 = getXdnmbD1()
+  if (d1) {
+    try { await settingsSetUserhashD1(d1, userhash) } catch { /* D1 写失败不阻断主站 */ }
+  }
+}
+
+// ──────────────── X岛本地搜索索引（D1，主站只读） ────────────────
+
+/** D1 binding：未配置时索引相关功能回退（搜索走外部 nmb-search） */
+function getXdnmbD1(): XdnmbD1Database | null {
+  return (getEnv() as { XDNMB_DB?: XdnmbD1Database }).XDNMB_DB ?? null
+}
+
+/** 全文搜索：FTS5 倒排，按串去重，已删楼层自动过滤 */
+export async function searchXdnmbIndex(q: string, limit = 50) {
+  const d1 = getXdnmbD1()
+  if (!d1 || !q.trim()) return []
+  return searchXdnmbIndexD1(d1, q, limit)
+}
+
+/** >>No.xxx 直跳核心：从楼层 ID 反查父串 ID */
+export async function findXdnmbThreadByPostId(postId: number) {
+  const d1 = getXdnmbD1()
+  if (!d1) return null
+  return findXdnmbThreadByPostIdD1(d1, postId)
+}
+
+/** 索引覆盖量统计（前端显示已索引串/楼数） */
+export async function getXdnmbIndexStats() {
+  const d1 = getXdnmbD1()
+  if (!d1) return { threads: 0, posts: 0, cursors: 0, recrawlPending: 0, deletedThreads: 0, deletedPosts: 0 }
+  return getXdnmbIndexStatsD1(d1)
 }
 
 /** 饼干显示名（7 位红叉 ID）：仅字母数字，用于识别本人发言；与饼干值成对保存 */

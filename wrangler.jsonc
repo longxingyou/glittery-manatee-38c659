@@ -75,6 +75,15 @@
       "id": "cefb4baf6a094e62b437af1874466fc6"
     }
   ],
+  // X岛本地搜索索引：主站只读（search/find/stats），爬虫 Worker 读写同一库。
+  // D1 额度独立于 Workers 请求数与 Neon 计算小时（5GB / 500 万读 / 10 万写每天）。
+  "d1_databases": [
+    {
+      "binding": "XDNMB_DB",
+      "database_name": "xdnmb-index",
+      "database_id": "6000768c-14a2-4b4e-b721-9e1ea659031b"
+    }
+  ],
   // 附件二进制存储在 Telegram 云端（经 Bot API 代理转发/取回）：
   // 完全免费、无配额、无需绑卡；分片 ≤19 MiB 绕开 bot 上传 50MB / 下载 20MB 限制。
   // 需要 secrets：TG_BOT_TOKEN（bot token）、TG_STORAGE_CHAT_ID（存文件的私有频道/群组）。

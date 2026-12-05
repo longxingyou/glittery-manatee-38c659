@@ -13,6 +13,8 @@ Syntax Garden is a TanStack Start application deployed on Cloudflare Workers (`w
 - `src/lib/server-env.ts`: Worker env bridge — read secrets through `getEnv()`, never `process.env` directly.
 - `src/lib/markdown.ts`: Safe Markdown and KaTeX rendering shared by posts and comments.
 - `db/`: Drizzle schema (`users` + 10 content tables) and the Neon serverless client; tables are auto-created with idempotent SQL on first use.
+- `db/d1.ts` + `db/d1-schema.sql`: X岛本地搜索索引（D1 `xdnmb-index`，FTS5 trigram）；主站只读，爬虫 Worker 读写。
+- `crawler/`: 独立 X岛爬虫 Worker（5 分钟 timeline 增量 + 6 小时版面枚举），部署名 `xdnmb-crawler`，与主站共享同一 D1。
 - `wrangler.jsonc` / `worker.ts`: Worker config, security headers and CSP (iframe game hosts must be added to `frame-src`).
 
 ## Conventions
@@ -41,8 +43,9 @@ This register tracks all free-tier quotas and mitigations. Check monthly; treat 
 |---------|--------------|-------------------|------------|-------------------|
 | **Neon Compute** | 100 CU-h/month (free plan, 0.25 CU default; ~400 wall-hours) | Cron `0 * * * *` ≈ 15 CU-h/month. Converter 5-second idle polling is gated by the `preview:pending` KV marker so idle polls no longer query Neon. Free plan pins autoscaling to 0.25 CU and fixes auto-suspend at 5 min (`suspend_timeout_seconds=0` = default 300 s; the suspend interval is not editable on free plan — API returns "modifying the suspend interval is not permitted on this account"). Daily logical backup to OSCA (`neondb/snapshots/`, task `NeonDailyBackup` 04:20, 7-day retention). | Medium | If usage again approaches 80 %, raise cron to 2 h (KV TTL 3 h) or rely on the VPS degraded store. |
 | **Neon Storage** | 500 MB | Static posts + comments only. Monitor via Neon dashboard. | Low | Prune old comments / backfill from VPS degraded store if >400 MB. |
-| **Cloudflare Workers** | 100,000 req/day | `wenyuan-sync` batched at ≤12 PUT + ≤10 DELETE per hourly tick. Scanner probes (`/sql`, `*.php`, `/.env`) short-circuit to plain 404 before SSR. | Low | Increase tick interval or add request sampling. |
+| **Cloudflare Workers** | 100,000 req/day | `wenyuan-sync` batched at ≤12 PUT + ≤10 DELETE per hourly tick. Scanner probes (`/sql`, `*.php`, `/.env`) short-circuit to plain 404 before SSR. `xdnmb-crawler` 5 分钟 cron ≈ 9.5k 子请求/天（独立 Worker，但与主站共用账号额度）。 | Low | Increase tick interval or add request sampling. |
 | **CF KV Writes (SG_CACHE)** | 1,000/day | `wenyuan-sync` only writes state when `updated > 0`; X岛收藏/订阅/饼干降级镜像只在管理员操作时写。 | Low | Batch more aggressively or move mirror to VPS degraded store. |
+| **CF D1 (`xdnmb-index`)** | 5 GB storage / 5M rows read / 100k rows written per day | 爬虫 5 分钟增量（每轮约 25 次 D1 查询）+ 6 小时 catalog；GitHub Actions 承担全量枚举与积压消化（每 2 小时认领 250 串）。 | Low | 爬虫降频（5→15 分钟）或暂停 deep-crawl workflow。 |
 | **VPS 降级库 (`/data/degraded`)** | ~100 MB disk | Neon 不可用时后台文章/分类/设置/评论快照；手动同步与回灌，默认无自动轮询。 | Very Low | Prune old snapshots / raise volume. |
 | **Resend** | Free tier (domain not verified) | Registration/reset emails only. | Medium | Verify domain or switch to SMTP relay if volume grows. |
 | **OSCA Storage** | 1 TB | Daily Wenyuan backup adds ~70 MB/day (~2.1 GB/month). | Very Low | N/A for foreseeable future. |
@@ -51,7 +54,9 @@ This register tracks all free-tier quotas and mitigations. Check monthly; treat 
 **Monitoring procedure** (monthly, first week):
 1. Neon Dashboard → Usage → Compute hours.
 2. Cloudflare Dashboard → Workers → Analytics (requests) + KV → SG_CACHE (writes).
-3. Azure Portal → Cost Management → Bandwidth.
-4. OSCA Dashboard → Storage usage.
+3. Cloudflare Dashboard → D1 → `xdnmb-index`（rows read/written、storage）。
+4. GitHub Actions → 3 个 `XDNMB *` workflow 的运行时长与失败率。
+5. Azure Portal → Cost Management → Bandwidth.
+6. OSCA Dashboard → Storage usage.
 
 If any metric exceeds 70 % of quota, open an issue and adjust before the 90 % mark.

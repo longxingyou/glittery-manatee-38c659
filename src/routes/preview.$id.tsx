@@ -11,13 +11,11 @@ import { useMarkdownMath } from '@/lib/use-markdown-math'
 import { useMermaidLazy } from '@/lib/use-mermaid'
 import { formatBytes } from '@/lib/utils'
 import { fileExt, PREVIEW_CONVERT_MAX_BYTES, type PreviewKind } from '@/lib/preview'
-import { getRenderSettings } from '@/lib/render-tier'
 // 西里尔文本专用：Inter Variable 自带 cyrillic 子集（@font-face 按 unicode-range 声明，
 // 浏览器只在出现西里尔字符时下载分片）；预览栈中置于 prose 字体之前，
 // 让俄语字母不吃中文字体里的西里尔字形（错位/全角化）
 import '@fontsource-variable/inter'
-// 仅类型引用，不产生运行时依赖（pdfjs 本体在 PdfJsView 里动态 import）
-import type { PDFDocumentProxy } from 'pdfjs-dist'
+import { PdfViewer } from '@/components/pdf-viewer'
 // 仅类型引用（djvu-rs 本体在 DjvuView 里动态 import）
 import type { WasmDocument } from 'djvu-rs'
 
@@ -483,180 +481,6 @@ function HtmlView({ url }: { url: string }) {
   return <iframe className="pv-html" title="html preview" srcDoc={doc} sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads" referrerPolicy="no-referrer" />
 }
 
-/** PDF.js 单页渲染：进入视口附近才绘制，绘制后 page.cleanup() 释放内存；
- *  占位高度用第 1 页宽高比估算（个别页尺寸不同时渲染完成后自然校正） */
-function PdfJsPage({ doc, num, pageWidth, ratio, active }: {
-  doc: PDFDocumentProxy
-  num: number
-  pageWidth: number
-  ratio: number | null
-  active: boolean
-}) {
-  const canvasRef = useRef<HTMLCanvasElement>(null)
-  const [rendered, setRendered] = useState(false)
-  const [failed, setFailed] = useState(false)
-  useEffect(() => {
-    if (!active || rendered || failed || pageWidth <= 0) return
-    let alive = true
-    ;(async () => {
-      try {
-        const page = await doc.getPage(num)
-        if (!alive) { page.cleanup(); return }
-        const base = page.getViewport({ scale: 1 })
-        // 手机/低端机降 DPR：PDF 页面按 CSS 宽度渲染，1x 已足够清晰，内存减半
-        const dpr = Math.min(window.devicePixelRatio || 1, getRenderSettings().maxDpr)
-        const viewport = page.getViewport({ scale: (pageWidth * dpr) / base.width })
-        const canvas = canvasRef.current
-        if (!canvas) { page.cleanup(); return }
-        canvas.width = Math.floor(viewport.width)
-        canvas.height = Math.floor(viewport.height)
-        // pdfjs v4 API：canvasContext + viewport（v6 才支持直接传 canvas）
-        await page.render({ canvasContext: canvas.getContext('2d')!, viewport }).promise
-        if (!alive) return
-        setRendered(true)
-        page.cleanup()
-      } catch {
-        if (alive) setFailed(true)
-      }
-    })()
-    return () => { alive = false }
-  }, [doc, num, pageWidth, active, rendered, failed])
-  return (
-    <div
-      className="pv-pdfjs-page"
-      data-page={num}
-      style={!rendered && !failed ? { aspectRatio: ratio ? String(ratio) : undefined, minHeight: 160 } : undefined}
-    >
-      {!rendered && <span className="pv-pdfjs-pagehint">{failed ? '⚠' : num}</span>}
-      <canvas ref={canvasRef} style={{ display: rendered ? 'block' : 'none' }} />
-    </div>
-  )
-}
-
-/** PDF.js 兜底视图：Android Chrome / 微信 X5 的 iframe 不内嵌 PDF（只弹下载）。
- *  动态 import 不进主包；worker 为同源 ?url 资产；getDocument({ url }) 自动
- *  Range 分段流式拉取（网关支持 Accept-Ranges/206），GB 级文件按需取数。 */
-function PdfJsView({ url, filename }: { url: string; filename: string }) {
-  const t = useT()
-  const [doc, setDoc] = useState<PDFDocumentProxy | null>(null)
-  const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>('loading')
-  const [progress, setProgress] = useState(0)
-  const [width, setWidth] = useState(0)
-  const [ratio, setRatio] = useState<number | null>(null)
-  const [visible, setVisible] = useState<Set<number>>(() => new Set([1]))
-  const pagesRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    let cancelled = false
-    let task: ReturnType<typeof import('pdfjs-dist').getDocument> | null = null
-    ;(async () => {
-      try {
-        const [pdfjs, workerMod] = await Promise.all([
-          import('pdfjs-dist'),
-          import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
-        ])
-        // 动态 import 是异步的：cleanup 可能在 import 落地前已执行
-        // （dev StrictMode 双挂载），此时必须直接退出，避免留下永不销毁的
-        // 加载任务——它会持续顺序拉取整文件并与新实例抢带宽。
-        if (cancelled) return
-        pdfjs.GlobalWorkerOptions.workerSrc = workerMod.default
-        task = pdfjs.getDocument({
-          url,
-          withCredentials: false,
-          // GB 级附件：纯 Range 按需取数，不做整文件顺序预取，
-          // 首屏只需文件头 + xref + 当前页对象（省手机流量/内存）。
-          disableStream: true,
-          disableAutoFetch: true,
-        })
-        task.onProgress = ({ loaded: n, total }: { loaded: number; total: number }) => {
-          if (!cancelled && total > 0) setProgress(Math.min(1, n / total))
-        }
-        const loaded = await task.promise
-        if (cancelled) { void task!.destroy(); return }
-        setDoc(loaded)
-        setPhase('ready')
-      } catch {
-        if (!cancelled) setPhase('error')
-      }
-    })()
-    return () => {
-      cancelled = true
-      // 销毁入口在 loadingTask 上（会连带终止 worker 与已加载文档，v4/v6 一致）
-      if (task) void task.destroy()
-    }
-  }, [url])
-
-  // 容器宽度 → 页面渲染像素宽（页面列 max-width 860，由 CSS 控制）
-  useEffect(() => {
-    const el = pagesRef.current
-    if (!el) return
-    const ro = new ResizeObserver((entries) => {
-      const w = entries[0]?.contentRect.width
-      if (w) setWidth(Math.min(860, Math.round(w)))
-    })
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [phase])
-
-  // 第 1 页宽高比 → 其余页占位高度估算
-  useEffect(() => {
-    if (!doc) return
-    let alive = true
-    ;(async () => {
-      try {
-        const p1 = await doc.getPage(1)
-        const v = p1.getViewport({ scale: 1 })
-        if (alive) setRatio(v.width / v.height)
-        p1.cleanup()
-      } catch { /* 占位退化为 minHeight */ }
-    })()
-    return () => { alive = false }
-  }, [doc])
-
-  // 单一 IntersectionObserver 管全部页占位（几千页也只有 1 个 observer）
-  useEffect(() => {
-    const root = pagesRef.current
-    if (!root || phase !== 'ready') return
-    const io = new IntersectionObserver((entries) => {
-      const hit = entries
-        .filter((e) => e.isIntersecting)
-        .map((e) => Number((e.target as HTMLElement).dataset.page))
-        .filter((n) => n > 0)
-      if (hit.length === 0) return
-      setVisible((prev) => {
-        const next = new Set(prev)
-        let changed = false
-        for (const n of hit) if (!next.has(n)) { next.add(n); changed = true }
-        return changed ? next : prev
-      })
-    }, { rootMargin: '1000px 0px' })
-    for (const el of Array.from(root.querySelectorAll<HTMLElement>('[data-page]'))) io.observe(el)
-    return () => io.disconnect()
-  }, [phase, doc])
-
-  const pages = doc ? Array.from({ length: doc.numPages }, (_, i) => i + 1) : []
-  return (
-    <div className="pv-pdf-wrap">
-      <div className="pv-pdf-bar">
-        <a href={url} target="_blank" rel="noreferrer" className="pv-open-ext">
-          <ExternalLink size={13} />{t('preview.pdf.newtab')}
-        </a>
-        <span className="pv-pdf-name">{filename}</span>
-        {phase === 'loading' && progress > 0 && <span className="pv-pdf-progress">{Math.round(progress * 100)}%</span>}
-      </div>
-      {phase === 'loading' && <FetchHint label={t('preview.loading')} />}
-      {phase === 'error' && <p className="pv-empty">{t('preview.fetch.fail')}</p>}
-      {phase === 'ready' && doc && (
-        <div className="pv-pdfjs-pages" ref={pagesRef}>
-          {pages.map((n) => (
-            <PdfJsPage key={n} doc={doc} num={n} pageWidth={width} ratio={ratio} active={visible.has(n)} />
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
-
 function PdfView({ url, filename, forcedRenderer }: { url: string; filename: string; forcedRenderer?: 'js' | 'native' }) {
   const t = useT()
   // 渲染器选择：默认 PDF.js（Range 按需拉取，大 PDF 首屏秒出，全平台一致）；
@@ -696,7 +520,7 @@ function PdfView({ url, filename, forcedRenderer }: { url: string; filename: str
     return () => { alive = false; if (created) URL.revokeObjectURL(created) }
   }, [url, isDirect])
 
-  if (mode === 'js') return <PdfJsView url={viewUrl} filename={filename} />
+  if (mode === 'js') return <PdfViewer url={viewUrl} filename={filename} />
   const frameSrc = isDirect ? viewUrl : state.blobUrl
   return (
     <div className="pv-pdf-wrap">

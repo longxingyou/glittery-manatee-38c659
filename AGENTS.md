@@ -46,6 +46,7 @@ This register tracks all free-tier quotas and mitigations. Check monthly; treat 
 | **Cloudflare Workers** | 100,000 req/day | `wenyuan-sync` batched at ≤12 PUT + ≤10 DELETE per hourly tick. Scanner probes (`/sql`, `*.php`, `/.env`) short-circuit to plain 404 before SSR. `xdnmb-crawler` 5 分钟 cron ≈ 9.5k 子请求/天（独立 Worker，但与主站共用账号额度）。 | Low | Increase tick interval or add request sampling. |
 | **CF KV Writes (SG_CACHE)** | 1,000/day | `wenyuan-sync` only writes state when `updated > 0`; X岛收藏/订阅/饼干降级镜像只在管理员操作时写。 | Low | Batch more aggressively or move mirror to VPS degraded store. |
 | **CF D1 (`xdnmb-index`)** | 5 GB storage / 5M rows read / 100k rows written per day | 爬虫 5 分钟增量（每轮约 25 次 D1 查询）+ 6 小时 catalog；GitHub Actions 承担全量枚举与积压消化（每 2 小时认领 250 串）。 | Low | 爬虫降频（5→15 分钟）或暂停 deep-crawl workflow。 |
+| **CF Pages（课程站）** | 500 builds/月，单站 20,000 文件，静态请求不限量 | 16 个多文件课程站（MIT OCW 等）由 `scripts/deploy-library-sites.mjs` 直传独立项目（`sg-lib-*`，已绑定 `*.loong.me.uk`），默认生成 Pagefind 站内搜索（`--max-fragments 400`，部署前 19,500 文件保护），主站 `web.json` 只存链接，无构建步骤。 | Low | 合并低频站点或只保留访问量高的课程站。 |
 | **VPS 降级库 (`/data/degraded`)** | ~100 MB disk | Neon 不可用时后台文章/分类/设置/评论快照；手动同步与回灌，默认无自动轮询。 | Very Low | Prune old snapshots / raise volume. |
 | **Resend** | Free tier (domain not verified) | Registration/reset emails only. | Medium | Verify domain or switch to SMTP relay if volume grows. |
 | **OSCA Storage** | 1 TB | Daily Wenyuan backup adds ~70 MB/day (~2.1 GB/month). | Very Low | N/A for foreseeable future. |

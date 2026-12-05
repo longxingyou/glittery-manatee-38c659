@@ -12,6 +12,7 @@ import {
   Github,
   GraduationCap,
   Layers,
+  Library,
   Menu,
   Rss,
   Search,
@@ -66,6 +67,7 @@ export function SiteShell({ children, categories }: { children: React.ReactNode;
   const activePeriodic = decodedPath === '/periodic-table' || decodedPath.startsWith('/periodic-table/')
   const activeChem = decodedPath === '/chem-nomenclature' || decodedPath.startsWith('/chem-nomenclature/') || decodedPath === '/chem-lab'
   const activeLessons = decodedPath === '/lessons' || decodedPath.startsWith('/lessons/')
+  const activeLibrary = decodedPath === '/library' || decodedPath.startsWith('/library/')
   const activeSeries = decodedPath === '/series' || decodedPath.startsWith('/series/')
   const activeReading = decodedPath === '/reading'
   const activeAdmin = decodedPath === '/admin' || decodedPath.startsWith('/admin/')
@@ -238,6 +240,7 @@ export function SiteShell({ children, categories }: { children: React.ReactNode;
         <Link to="/periodic-table" preload="intent" className={`tree-item${activePeriodic ? ' selected' : ''}`} onClick={() => setSidebarOpen(false)}><Atom size={15} /><span>{t('shell.periodic.file')}</span></Link>
         <Link to="/chem-nomenclature" preload="intent" className={`tree-item${activeChem ? ' selected' : ''}`} onClick={() => setSidebarOpen(false)}><FlaskConical size={15} /><span>{t('shell.chem.file')}</span></Link>
         <Link to="/lessons" className={`tree-item${activeLessons ? ' selected' : ''}`} onClick={() => setSidebarOpen(false)}><GraduationCap size={15} /><span>{t('shell.lessons.file')}</span></Link>
+        <Link to="/library" preload="intent" className={`tree-item${activeLibrary ? ' selected' : ''}`} onClick={() => setSidebarOpen(false)}><Library size={15} /><span>{t('shell.library.file')}</span></Link>
         {adminBadge && (
           <a href="/admin" className={`tree-item${activeAdmin ? ' selected' : ''}`} onClick={() => setSidebarOpen(false)} style={{ color: 'var(--accent)' }}>
             <ShieldCheck size={15} /><span>{t('shell.admin.file')}</span>

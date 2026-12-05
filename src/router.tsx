@@ -62,6 +62,7 @@ const PeriodicTable = React.lazy(async () => {
   }
 })
 const LessonsIndex = React.lazy(() => import('./components/lessons-index').then((m) => ({ default: m.LessonsIndex })))
+const LibraryPage = React.lazy(() => import('./components/library-page').then((m) => ({ default: m.LibraryPage })))
 const LessonPage = React.lazy(() => import('./components/lesson-page').then((m) => ({ default: m.LessonPage })))
 const XdnmbBrowser = React.lazy(() => import('./components/xdnmb-browser').then((m) => ({ default: m.XdnmbBrowser })))
 const StudyHub = React.lazy(() => import('./components/study-hub').then((m) => ({ default: m.StudyHub })))
@@ -266,6 +267,20 @@ export const getRouter = async () => {
     },
   })
 
+  // /library：公开资料库（当前接入公开课视频；PDF / 课程网页后续分阶段接入）。
+  const libraryRoute = createRoute({
+    path: '/library',
+    getParentRoute: () => root,
+    head: ({ matches }) => pageHead(matches, '/library', 'meta.library.title', 'meta.library.desc'),
+    component: function LibraryRoutePage() {
+      return (
+        <React.Suspense fallback={<AdminLoading />}>
+          <LibraryPage />
+        </React.Suspense>
+      )
+    },
+  })
+
   // /lessons/$lessonId：单课阅读页。md 按需加载（每课独立 chunk），
   // SSR 时正文随 loader 数据序列化进首屏 HTML；未知 id 走 404。
   const lessonDetailRoute = createRoute({
@@ -429,6 +444,7 @@ export const getRouter = async () => {
     ...(hasPath('/russian') ? [] : [russianRoute]),
     ...(hasPath('/periodic-table') ? [] : [periodicTableRoute]),
     ...(hasPath('/lessons') ? [] : [lessonsRoute, lessonDetailRoute]),
+    ...(hasPath('/library') ? [] : [libraryRoute]),
     ...(hasPath('/chem-nomenclature') ? [] : [chemIndexRoute, chemDetailRoute]),
     ...(hasPath('/chem-lab') ? [] : [chemLabRoute]),
     ...(hasPath('/tools') ? [] : [toolsRoute]),

@@ -65,14 +65,16 @@ const CONTENT_SECURITY_POLICY = [
   // 动态追加，见 buildSecurityHeaders()。
   // gcore.jsdelivr.net：X 岛编辑器内置芦苇娘 GIF 贴纸的图床（点选后需 fetch 为 blob 作为图片附件发送）
   // blob: 供 GLTFLoader 读取模型内嵌贴图时创建的 blob URL（阅读小屋桌宠）
-  "connect-src 'self' blob: https://cloudflareinsights.com https://static.cloudflareinsights.com https://*.hf.space https://gcore.jsdelivr.net",
+  // fgws3-ocloud.ihep.ac.cn：开放资料库 PDF 由 PDF.js 以 Range fetch 分段拉取
+  "connect-src 'self' blob: https://cloudflareinsights.com https://static.cloudflareinsights.com https://*.hf.space https://gcore.jsdelivr.net https://fgws3-ocloud.ihep.ac.cn",
   // 俄语工具箱神经语音：/api/tts 同源反代网关 mp3 供 <audio> 播放（手机无本地俄语 TTS）。
   // 网关 origin 由 TG_GATEWAY_URL 在 buildSecurityHeaders() 里动态追加；
   // B站 html5 直链（platform=html5，无 Referer 鉴权，仅校验浏览器 UA）：
   // *.bilivideo.com 常规节点；*.akamaized.net 为 force_host 时可能出现的 Akamai 节点
   // fgws3-ocloud.ihep.ac.cn：阅读小屋「资料库」的 OSCA 静态 MP4 / VTT 直链
   "media-src 'self' blob: https://*.bilivideo.com https://*.akamaized.net https://fgws3-ocloud.ihep.ac.cn",
-  `frame-src 'self' blob: ${[...GAME_FRAME_ORIGINS, ...VIDEO_FRAME_ORIGINS].join(' ')}`,
+  // 开放资料库阅读器：OSCA 单文件笔记 + 课程站的 Pages 部署（*.pages.dev / 自定义子域）
+  `frame-src 'self' blob: https://fgws3-ocloud.ihep.ac.cn https://*.pages.dev https://*.loong.me.uk ${[...GAME_FRAME_ORIGINS, ...VIDEO_FRAME_ORIGINS].join(' ')}`,
   "frame-ancestors 'none'",
   "base-uri 'self'",
   "form-action 'self'",
@@ -426,6 +428,8 @@ export default {
       url.pathname === '/sw.js' ||
       // 构建期搜索索引（静态文章全文），由 scripts/build-search-index.mjs 生成
       url.pathname === '/search-index.json' ||
+      // 开放资料库目录分片（index / books/N / notebooks / web），由发布脚本生成
+      (url.pathname.startsWith('/library/') && /\.json$/i.test(url.pathname)) ||
       /^\/[^/]+\.(?:png|jpe?g|gif|webp|svg|ico|webmanifest|txt)$/i.test(url.pathname)
 
       if (isStaticAsset && env.ASSETS) {
@@ -445,6 +449,10 @@ export default {
             headers.set('Cache-Control', 'public, max-age=0, must-revalidate')
           } else if (url.pathname === '/search-index.json') {
             // 每次构建都会更新；浏览器 10min，CF 1h，避免部署后长时间搜索不到新文章
+            headers.set('Cache-Control', 'public, max-age=600, s-maxage=3600, stale-while-revalidate=86400')
+            headers.set('Cloudflare-CDN-Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400')
+          } else if (url.pathname.startsWith('/library/')) {
+            // 目录分片随发布更新；与搜索索引同样的短缓存策略
             headers.set('Cache-Control', 'public, max-age=600, s-maxage=3600, stale-while-revalidate=86400')
             headers.set('Cloudflare-CDN-Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400')
           } else if (url.pathname.startsWith('/labs/')) {

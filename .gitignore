@@ -17,6 +17,10 @@ worker-configuration.d.ts
 # Local Netlify folder（历史遗留，迁移后不再使用）
 .netlify
 
+# 开放资料库发布管道的断点状态（含对象大小，不入库）
+scripts/.open-library-state.json
+scripts/.library-sites-assets.json
+
 # 本地调试产物：CA 证书与私钥、HTTP 缓存、一次性临时脚本、抓包/工具二进制
 ca/
 cache/

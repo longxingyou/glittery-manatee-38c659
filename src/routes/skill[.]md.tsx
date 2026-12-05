@@ -9,8 +9,12 @@ import { getPublicOrigin } from '@/lib/server-env'
  */
 function buildSkill(request: Request): string {
   const origin = getPublicOrigin(request) || new URL(request.url).origin
+  // 按命名约定自动挑出只读 action：新增 get/list/search/ping/help 等会自动出现在文档里，
+  // 写操作（create/update/delete/set*/upsert/publish/unpublish/upload/reply/hide/warn/save）自动排除。
+  // setSignature / setStatus 这类后缀不是 set 本身，也要识别为写操作。
+  const writeAction = /(^|\.)(create|update|delete|set|upsert|unpublish|publish|upload|reply|hide|warn|save)([A-Z.]|$)/
   const actions = BOT_MANIFEST.actions
-    .filter((action) => ['posts.list', 'posts.get', 'posts.search', 'comments.list', 'categories.list'].includes(action.name))
+    .filter((action) => !writeAction.test(action.name))
     .map((action) => `- \`${action.name}\`：${'params' in action ? JSON.stringify(action.params) : '无参数'}`)
     .join('\n')
 
@@ -46,6 +50,8 @@ Ask the site owner for a token; do not attempt to read it from source code.
 ## Available read actions
 
 ${actions || '- See GET /api/bot for the current action list.'}
+
+Some actions may be disabled by the owner via \`BOT_ALLOWED_ACTIONS\`; a 403 means the action exists but is not enabled.
 
 ## Examples
 

@@ -6,6 +6,7 @@ import * as dbApi from '../../db/index.js'
 import { comments } from '../../db/schema.js'
 import { renderMarkdown } from '../lib/markdown.js'
 import { LESSONS } from '../lib/lessons.js'
+import { PUBLIC_SECTIONS } from '../lib/public-sections.js'
 import { getEnv, getPublicOrigin, runInBackground } from '../lib/server-env.js'
 import { ALL_LANGS, localizedOrigin, localeFromHostname } from '../lib/locale.js'
 import { localizedSiteDescription, localizedSiteTitle } from '../lib/seo.js'
@@ -310,21 +311,16 @@ async function buildSitemap(request: Request): Promise<{ xml: string; degraded: 
       return `<url><loc>${xmlEscape(loc)}</loc>${lastmod ? `<lastmod>${lastmod}</lastmod>` : ''}<changefreq>${changefreq}</changefreq><priority>${priority}</priority></url>`
     })
 
+  // 公共页面清单与 /llms.txt 共用；新增工具页只改 public-sections.ts
+  const chemNomEntries = LESSONS.filter((l) => l.book === 'chem-nom').flatMap((l) =>
+    localizedUrlTags(`/chem-nomenclature/${l.id.replace(/^cn-/, '')}`, 'monthly', '0.6'),
+  )
   const staticEntries = [
     ...localizedUrlTags('/', 'daily', '1.0', today),
-    ...localizedUrlTags('/archive', 'weekly', '0.6'),
-    ...localizedUrlTags('/periodic-table', 'monthly', '0.7'),
-    ...localizedUrlTags('/russian', 'monthly', '0.7'),
-    ...localizedUrlTags('/lessons', 'monthly', '0.7'),
-    ...localizedUrlTags('/reading', 'monthly', '0.5'),
-    ...localizedUrlTags('/series', 'weekly', '0.6'),
-    ...localizedUrlTags('/tools', 'monthly', '0.6'),
-    // 化学命名法专题：首页 + 11 篇正文 + 交互实验室
-    ...localizedUrlTags('/chem-nomenclature', 'monthly', '0.7'),
-    ...LESSONS.filter((l) => l.book === 'chem-nom').flatMap((l) =>
-      localizedUrlTags(`/chem-nomenclature/${l.id.replace(/^cn-/, '')}`, 'monthly', '0.6'),
-    ),
-    ...localizedUrlTags('/chem-lab', 'monthly', '0.5'),
+    ...PUBLIC_SECTIONS.filter((section) => section.inSitemap !== false).flatMap((section) => [
+      ...localizedUrlTags(section.path, section.changefreq, section.priority),
+      ...(section.path === '/chem-nomenclature' ? chemNomEntries : []),
+    ]),
   ]
 
   const categories = new Set<string>()

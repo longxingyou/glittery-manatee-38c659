@@ -1,35 +1,75 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { allPosts } from 'content-collections'
 
+import { safeKvGet } from '@/lib/cache'
 import { localizedOrigin } from '@/lib/locale'
-import { getPublicOrigin } from '@/lib/server-env'
+import { PUBLIC_FEEDS, PUBLIC_SECTIONS } from '@/lib/public-sections'
+import { getEnv, getPublicOrigin } from '@/lib/server-env'
+
+type LlmsPost = {
+  slug: string
+  title: string
+  summary?: string
+  date?: string
+  language?: string
+  status?: string
+}
 
 /**
  * /llms.txt：面向 LLM / 抓取器的纯文本站点索引。
  *
- * 只读构建期静态文章，不查 Neon，避免抓取器把免费数据库额度打满；
- * 动态发布的文章仍可通过 /sitemap.xml 与 /rss.xml 发现。
+ * 优先读 KV 里的 search:index:v1（静态 + 后台动态文章，发文后自动刷新），
+ * 这样不会漏掉 DB 文章；KV 不可用时回退到构建期静态文章。
+ * 整个过程不查 Neon，避免抓取器把免费数据库额度打满。
  */
-function handleLlms(request: Request): Response {
+async function loadPosts(): Promise<{ posts: LlmsPost[]; indexedAt: number | null }> {
+  try {
+    const raw = await safeKvGet(getEnv().SG_CACHE, 'search:index:v1', true)
+    if (raw) {
+      const parsed = JSON.parse(raw) as { at?: number; items?: LlmsPost[] }
+      if (Array.isArray(parsed.items) && parsed.items.length > 0) {
+        return {
+          posts: parsed.items,
+          indexedAt: typeof parsed.at === 'number' ? parsed.at : null,
+        }
+      }
+    }
+  } catch {
+    /* KV 熔断/未配置时走静态兜底 */
+  }
+  return { posts: allPosts as LlmsPost[], indexedAt: null }
+}
+
+async function handleLlms(request: Request): Promise<Response> {
   const origin = getPublicOrigin(request)
   const base = origin || new URL(request.url).origin
   const url = (path: string) => `${base}${path}`
-  const posts = (allPosts as Array<{
-    slug: string
-    title: string
-    summary?: string
-    date?: string
-    language?: string
-    status?: string
-  }>)
-    .filter((post) => post.status !== 'draft')
+  const { posts: rawPosts, indexedAt } = await loadPosts()
+
+  const seen = new Set<string>()
+  const posts = rawPosts
+    .filter((post) => post.status !== 'draft' && post.slug && post.title)
+    .filter((post) => {
+      const key = `${post.language || 'zh'}:${post.slug}`
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
     .slice()
     .sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+
+  const sectionLines = PUBLIC_SECTIONS
+    .filter((section) => section.inLlms !== false)
+    .map((section) => `- [${section.label}](${url(section.path)}): ${section.description}`)
+  const feedLines = PUBLIC_FEEDS.map((feed) => `- [${feed.label}](${url(feed.path)}): ${feed.description}`)
 
   const lines = [
     '# Syntax Garden',
     '',
     '> 三语个人笔记站：中文（loong.me.uk）、English（en.loong.me.uk）、Русский（ru.loong.me.uk）。',
+    ...(indexedAt
+      ? ['', `Last indexed: ${new Date(indexedAt).toISOString().slice(0, 16).replace('T', ' ')} UTC`]
+      : []),
     '',
     '## Languages',
     `- Chinese: ${url('/')}`,
@@ -37,17 +77,8 @@ function handleLlms(request: Request): Response {
     `- Russian: ${localizedOrigin(base, 'ru')}/`,
     '',
     '## Sections',
-    `- [Tools](${url('/tools')}): index of every public tool and topic page`,
-    `- [Archive](${url('/archive')}): all posts in chronological order`,
-    `- [Series](${url('/series')}): posts grouped by topic`,
-    `- [Reading shelf](${url('/reading')}): browser-local bookmarks, history, and reading progress`,
-    `- [Periodic table](${url('/periodic-table')}): 118 elements with electron configurations`,
-    `- [Russian toolkit](${url('/russian')}): vocabulary cards, declension, and pronunciation`,
-    `- [Course library](${url('/lessons')}): lesson notes organized by textbook`,
-    `- [Chemical nomenclature](${url('/chem-nomenclature')}): IUPAC, Chinese, and Russian naming`,
-    `- [Chemistry lab](${url('/chem-lab')}): interactive titration and reaction demos`,
-    `- [RSS](${url('/rss.xml')}): syndication feeds in three languages`,
-    `- [JSON Feed](${url('/feed.json')}): machine-readable feed for agents and readers`,
+    ...sectionLines,
+    ...feedLines,
     '',
     '## Posts',
     ...posts.map((post) => {
@@ -61,7 +92,7 @@ function handleLlms(request: Request): Response {
   return new Response(lines.join('\n'), {
     headers: {
       'Content-Type': 'text/plain; charset=utf-8',
-      'Cache-Control': 'public, max-age=3600, s-maxage=86400',
+      'Cache-Control': 'public, max-age=600, s-maxage=3600, stale-while-revalidate=86400',
       'X-Robots-Tag': 'noindex',
     },
   })

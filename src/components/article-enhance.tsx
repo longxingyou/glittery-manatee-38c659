@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { ArrowLeft, ArrowRight, Bookmark, BookmarkCheck, Layers, Link2, Maximize2, Minimize2, Minus, PenLine, Plus } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Bookmark, BookmarkCheck, History, Layers, Link2, Maximize2, Minimize2, Minus, PenLine, Plus } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useCatName, useT } from '@/lib/i18n'
@@ -30,18 +30,68 @@ export function ArticleBreadcrumb({ category, series, title }: {
   )
 }
 
-/** 文章顶部的合集条：合集名 + 当前进度（第 X / N 篇） */
-export function ArticleSeriesBanner({ series }: { series: PostSeriesInfo | null }) {
+/** 文章顶部的合集条：合集名 + 当前进度（第 X / N 篇）+ 可点击的分段进度条 */
+export function ArticleSeriesBanner({
+  series,
+  parts,
+  currentSlug,
+}: {
+  series: PostSeriesInfo | null
+  parts?: PostLinkRef[]
+  currentSlug?: string
+}) {
   const t = useT()
   if (!series) return null
   return (
-    <div className="post-series">
-      <Layers size={14} />
-      <Link to="/series/$slug" params={{ slug: series.slug }} className="post-series-name">{series.name}</Link>
-      {series.total > 0 && series.position > 0 && (
-        <span className="post-series-count">{t('series.position', { index: series.position, total: series.total })}</span>
+    <>
+      <div className="post-series">
+        <Layers size={14} />
+        <Link to="/series/$slug" params={{ slug: series.slug }} className="post-series-name">{series.name}</Link>
+        {series.total > 0 && series.position > 0 && (
+          <span className="post-series-count">{t('series.position', { index: series.position, total: series.total })}</span>
+        )}
+      </div>
+      {parts && parts.length > 1 && (
+        <ol className="post-series-progress" aria-label={t('post.series.progress')}>
+          {parts.map((part, index) => {
+            const current = part.slug === currentSlug
+            return (
+              <li key={part.slug}>
+                <Link
+                  to="/posts/$slug"
+                  params={{ slug: part.slug }}
+                  className={current ? 'on' : undefined}
+                  aria-current={current ? 'page' : undefined}
+                  title={`${index + 1}. ${part.title}`}
+                  aria-label={t('post.series.part', { index: index + 1, title: part.title })}
+                >
+                  <span />
+                </Link>
+              </li>
+            )
+          })}
+        </ol>
       )}
-    </div>
+    </>
+  )
+}
+
+/**
+ * 长期未更新提示：以「更新日期 / 发布日期中较晚者」计算，超过 365 天才显示。
+ * suppressHydrationWarning：缓存页可能比客户端时钟旧一两天，避免水合报错。
+ */
+export function PostOutdatedNotice({ date, updatedAt }: { date: string; updatedAt: string | null }) {
+  const t = useT()
+  const last = updatedAt || date
+  const timestamp = new Date(last).getTime()
+  if (!Number.isFinite(timestamp)) return null
+  const days = Math.floor((Date.now() - timestamp) / 86_400_000)
+  if (days < 365) return null
+  return (
+    <aside className="post-outdated" role="note" suppressHydrationWarning>
+      <History size={14} />
+      <span>{t('post.outdated', { date: last.slice(0, 10), days })}</span>
+    </aside>
   )
 }
 

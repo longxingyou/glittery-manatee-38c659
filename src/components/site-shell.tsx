@@ -21,7 +21,7 @@ import {
   UserRound,
   X,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { BrandEyes } from '@/components/brand-eyes'
 import {
   AuthRequestError,
@@ -45,6 +45,8 @@ import { LangSwitch } from './lang-switch'
 import { useT, useLang, useCatName } from '@/lib/i18n'
 import { myCommentsFn } from './user-fns'
 import { adminCommentsFn } from './admin-user-fns'
+import { Highlight } from './search-highlight'
+import { searchPosts, tokenizeQuery, type SearchHit, type SearchMode } from '@/lib/post-search'
 import { foldPostsForLang, type CategoryLabel, type PostData } from '@/lib/utils'
 
 // 侧边栏分类树的展示阈值：达到该数量出现框内筛选；未展开时默认只露前 N 个
@@ -602,82 +604,7 @@ function AuthButton() {
 // 而不是渲染后的 x²）。因此输入 `x^2`（文本模式）即可命中公式。
 // =================================================================
 
-type SearchMode = 'text' | 'regex'
-
-type SearchHit = {
-  post: PostData
-  field: 'title' | 'summary' | 'content'
-  snippet: string
-}
-
-function escapeRegExp(s: string) {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
-
-/**
- * 搜索归一化：统一全角/半角、中英标点与连续空白（NFKC + 小写）。
- * 只用于相关性打分，不改变实际展示文本，避免把「GPT-4」这类词拆坏。
- */
-function normalizeSearchText(input: string): string {
-  return input
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/[“”‘’"'`·•・\-_/\\|,，.。!！?？:：;；()（）\[\]【】{}<>《》]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-}
-
-/** 归一化后按「标题全等 > 标题前缀 > 标题包含 > 摘要 > 正文」打分。 */
-function scoreSearchHit(nq: string, title: string, summary: string, content: string): number {
-  if (!nq) return 0
-  const nqCompact = nq.replace(/ /g, '')
-  const titleCompact = title.replace(/ /g, '')
-  if (title === nq || (nqCompact && titleCompact === nqCompact)) return 1200
-  if (title.startsWith(nq) || (nqCompact && titleCompact.startsWith(nqCompact))) return 900
-  if (title.includes(nq)) return 650
-  if (summary.includes(nq)) return 350
-  if (content.includes(nq)) return 180
-  return 0
-}
-
-function snippetFor(re: RegExp, text: string) {
-  const m = re.exec(text)
-  if (!m) return ''
-  const start = Math.max(0, m.index - 36)
-  const end = Math.min(text.length, m.index + m[0].length + 44)
-  const body = text.slice(start, end).replace(/\s+/g, ' ').trim()
-  return (start > 0 ? '…' : '') + body + (end < text.length ? '…' : '')
-}
-
 type CommentHit = Awaited<ReturnType<typeof myCommentsFn>>[number]
-
-/** 把命中关键词包成 <mark>；正则错误或零宽匹配时原样返回文本 */
-function Highlight({ text, query, regex }: { text: string; query: string; regex: boolean }) {
-  const nodes = useMemo<ReactNode>(() => {
-    const q = query.trim()
-    if (!text || !q) return text
-    let re: RegExp
-    try {
-      re = regex ? new RegExp(q, 'gi') : new RegExp(escapeRegExp(q), 'gi')
-    } catch {
-      return text
-    }
-    const out: ReactNode[] = []
-    let last = 0
-    let match: RegExpExecArray | null
-    while ((match = re.exec(text))) {
-      if (match[0] === '') { re.lastIndex += 1; continue }
-      if (match.index > last) out.push(text.slice(last, match.index))
-      out.push(<mark key={`${match.index}-${match[0]}`}>{match[0]}</mark>)
-      last = match.index + match[0].length
-      if (out.length > 60) break
-    }
-    if (last === 0) return text
-    if (last < text.length) out.push(text.slice(last))
-    return out
-  }, [text, query, regex])
-  return <>{nodes}</>
-}
 
 function SearchPalette({ open, onClose, user, isAdmin }: { open: boolean; onClose: () => void; user: AuthUser | null; isAdmin: boolean }) {
   const t = useT()
@@ -785,77 +712,17 @@ function SearchPalette({ open, onClose, user, isAdmin }: { open: boolean; onClos
   }, [visiblePosts, category])
 
   const results = useMemo<{ hits: SearchHit[]; regexError: boolean }>(() => {
-    const q = query.trim()
-    if (!q || !pool) return { hits: [], regexError: false }
-    let re: RegExp
-    if (mode === 'regex') {
-      try {
-        re = new RegExp(q, 'i')
-      } catch {
-        return { hits: [], regexError: true }
-      }
-    } else {
-      re = new RegExp(escapeRegExp(q), 'i')
-    }
-    const nq = mode === 'text' ? normalizeSearchText(q) : ''
-    // 正文归一化较重：按「slug + 正文长度」缓存，翻页/多篇文章时只算一次。
-    const normCache = normCacheRef.current
-    const normOf = (post: PostData) => {
-      const cacheKey = `${post.slug}:${post.content?.length || 0}`
-      const cached = normCache.get(cacheKey)
-      if (cached) return cached
-      const value = {
-        title: normalizeSearchText(post.title || ''),
-        summary: normalizeSearchText(post.summary || ''),
-        content: normalizeSearchText(post.content || ''),
-      }
-      if (normCache.size > 200) normCache.clear()
-      normCache.set(cacheKey, value)
-      return value
-    }
-    const scored: { hit: SearchHit; score: number; order: number }[] = []
-    for (let i = 0; i < pool.length; i++) {
-      const post = pool[i]!
-      const raw = post.content || ''
-      const titleText = post.title || ''
-      const summaryText = post.summary || ''
-      let score = 0
-      let field: SearchHit['field'] | null = null
-      if (mode === 'text') {
-        const n = normOf(post)
-        score = scoreSearchHit(nq, n.title, n.summary, n.content)
-        if (score >= 650) field = 'title'
-        else if (score >= 350) field = 'summary'
-        else if (score > 0) field = 'content'
-      } else if (re.test(titleText)) {
-        score = 500
-        field = 'title'
-      } else if (summaryText && re.test(summaryText)) {
-        score = 300
-        field = 'summary'
-      } else if (raw && re.test(raw)) {
-        score = 200
-        field = 'content'
-      }
-      if (!field || score <= 0) continue
-      const snippetSource = field === 'title' ? raw || summaryText : field === 'content' ? raw : summaryText
-      const snippet = (snippetSource && re.test(snippetSource) ? snippetFor(re, snippetSource) : '') || summaryText.slice(0, 80)
-      scored.push({ hit: { post, field, snippet }, score, order: i })
-    }
-    scored.sort((a, b) => {
-      if (b.score !== a.score) return b.score - a.score
-      const ta = new Date(a.hit.post.date).getTime() || 0
-      const tb = new Date(b.hit.post.date).getTime() || 0
-      if (tb !== ta) return tb - ta
-      return a.order - b.order
-    })
-    return { hits: scored.slice(0, 50).map((entry) => entry.hit), regexError: false }
+    if (!pool) return { hits: [], regexError: false }
+    // 归一化缓存按「slug + 正文长度」复用，翻页/连续输入时只算一次。
+    return searchPosts(pool, query, mode, { cache: normCacheRef.current })
   }, [query, mode, pool])
+
+  const commentTerms = useMemo(() => tokenizeQuery(query), [query])
 
   const emptyQuery = query.trim() === ''
   const recent = pool?.slice(0, 8) ?? []
   const postList: SearchHit[] = emptyQuery
-    ? recent.map((post) => ({ post, field: 'title' as const, snippet: '' }))
+    ? recent.map((post) => ({ post, field: 'title' as const, snippet: '', terms: [] }))
     : results.hits
   const listLength = scope === 'posts' ? postList.length : (commentHits?.length ?? 0)
 
@@ -962,11 +829,11 @@ function SearchPalette({ open, onClose, user, isAdmin }: { open: boolean; onClos
                     onClick={onClose}
                     className={index === active ? 'active' : undefined}
                   >
-                    <strong><Highlight text={hit.post.title} query={query} regex={mode === 'regex'} /></strong>
+                    <strong><Highlight text={hit.post.title} terms={hit.terms} regex={mode === 'regex'} /></strong>
                     <span className="search-hit-meta">
                       {hit.post.date}
                       {!emptyQuery && <b className="search-hit-field">{hit.field === 'title' ? t('search.field.title') : hit.field === 'summary' ? t('search.field.summary') : t('search.field.content')}</b>}
-                      {hit.snippet && <em><Highlight text={hit.snippet} query={query} regex={mode === 'regex'} /></em>}
+                      {hit.snippet && <em><Highlight text={hit.snippet} terms={hit.terms} regex={mode === 'regex'} /></em>}
                     </span>
                   </Link>
                 </li>
@@ -976,6 +843,11 @@ function SearchPalette({ open, onClose, user, isAdmin }: { open: boolean; onClos
               <p className="search-empty">{t('search.empty.posts')}</p>
             )}
             {emptyQuery && recent.length > 0 && <p className="search-empty">{t('search.recent')}</p>}
+            {emptyQuery && (
+              <p className="search-empty">
+                <Link to="/search" onClick={onClose} className="search-open-page">{t('search.page.open')}</Link>
+              </p>
+            )}
           </>
         ) : (
           <>
@@ -992,7 +864,7 @@ function SearchPalette({ open, onClose, user, isAdmin }: { open: boolean; onClos
                     <span className="search-hit-meta">
                       {new Date(c.createdAt).toLocaleString(dateLocale, { dateStyle: 'medium', timeStyle: 'short' })}
                       {isAdmin && commentScope === 'all' && <b className="search-hit-field">{c.userName}</b>}
-                      <em><Highlight text={c.body} query={query} regex={false} /></em>
+                      <em><Highlight text={c.body} terms={commentTerms} /></em>
                     </span>
                   </Link>
                 </li>

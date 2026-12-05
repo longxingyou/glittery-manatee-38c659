@@ -46,6 +46,8 @@ export type PostConnections = {
   next: PostLinkRef | null
   /** 显式合集信息；未加入合集时为 null */
   series: PostSeriesInfo | null
+  /** 合集/系列内的全部文章（按顺序），用于文章页分段进度条 */
+  seriesParts: PostLinkRef[]
 }
 
 const EMPTY: PostConnections = {
@@ -55,6 +57,7 @@ const EMPTY: PostConnections = {
   prev: null,
   next: null,
   series: null,
+  seriesParts: [],
 }
 
 /** 站内文章链接：/posts/<slug>，允许带 #锚点 或 ?query */
@@ -212,5 +215,6 @@ export function buildConnections(
     prev: prev ? toRef(prev) : null,
     next: next ? toRef(next) : null,
     series: seriesInfo,
+    seriesParts: seriesInfo ? pool.map(toRef) : [],
   }
 }

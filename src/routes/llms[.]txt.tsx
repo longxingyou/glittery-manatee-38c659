@@ -47,6 +47,7 @@ function handleLlms(request: Request): Response {
     `- [Chemical nomenclature](${url('/chem-nomenclature')}): IUPAC, Chinese, and Russian naming`,
     `- [Chemistry lab](${url('/chem-lab')}): interactive titration and reaction demos`,
     `- [RSS](${url('/rss.xml')}): syndication feeds in three languages`,
+    `- [JSON Feed](${url('/feed.json')}): machine-readable feed for agents and readers`,
     '',
     '## Posts',
     ...posts.map((post) => {

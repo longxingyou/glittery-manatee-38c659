@@ -197,7 +197,9 @@ export function ArticleOutline({
   const lvOf = (level: number) => Math.min(4, Math.max(2, 2 + (level - baseLevel)))
 
   const jump = (id: string) => {
-    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    // 抽屉关闭会触发固定定位/transform 合成动画，部分移动浏览器会因此取消平滑滚动；
+    // 窄屏先即时定位再收起最稳，停靠侧栏仍保持平滑滚动。
+    document.getElementById(id)?.scrollIntoView({ behavior: docked ? 'smooth' : 'auto', block: 'start' })
     // 抽屉模式选中即收起；停靠侧栏保持常驻以继续跟踪阅读位置
     if (!docked) setOpen(false)
   }

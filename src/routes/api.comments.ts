@@ -85,6 +85,11 @@ type RssEntry = { xml: string; at: number; degraded: boolean }
 const rssCache = new Map<PostLanguage, RssEntry>()
 const rssInflight = new Map<PostLanguage, Promise<string>>()
 
+// JSON Feed 与 RSS 共用同一份已发布文章数据与 SWR 策略，独立缓存避免两种格式互相覆盖。
+type JsonFeedEntry = { json: string; at: number; degraded: boolean }
+const jsonFeedCache = new Map<PostLanguage, JsonFeedEntry>()
+const jsonFeedInflight = new Map<PostLanguage, Promise<string>>()
+
 function feedUrl(origin: string, lang: PostLanguage): string {
   return `${localizedOrigin(origin, lang)}/rss.xml`
 }
@@ -198,6 +203,90 @@ export async function handleRss(request: Request): Promise<Response> {
     return new Response('RSS temporarily unavailable, please retry later.', {
       status: 503,
       headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
+    })
+  }
+}
+
+// ── /feed.json：JSON Feed 1.1，与 RSS 同源数据 ──
+async function buildFeedJson(request: Request, lang: PostLanguage): Promise<{ json: string; degraded: boolean }> {
+  const origin = getPublicOrigin(request)
+  const feedOrigin = localizedOrigin(origin, lang)
+  const [{ posts, dbOk }, settings] = await Promise.all([
+    dbApi.listPublishedPostsDetailed(RSS_COLD_DB_TIMEOUT),
+    dbApi.getPublicSettings(),
+  ])
+  const items = foldPostsForLang(posts, lang).slice(0, 50).map((post) => {
+    const link = `${feedOrigin}/posts/${encodeURIComponent(post.slug)}`
+    const published = new Date(post.date)
+    const modified = post.updatedAt ? new Date(post.updatedAt) : null
+    return {
+      id: link,
+      url: link,
+      title: post.title,
+      summary: post.summary || undefined,
+      content_text: stripTags(renderMarkdown(post.content || post.summary || '')).slice(0, 2000),
+      ...(Number.isFinite(published.getTime()) ? { date_published: published.toISOString() } : {}),
+      ...(modified && Number.isFinite(modified.getTime()) ? { date_modified: modified.toISOString() } : {}),
+      tags: post.categories,
+      language: lang,
+    }
+  })
+  const payload = {
+    version: 'https://jsonfeed.org/version/1.1',
+    title: localizedSiteTitle(lang, settings.siteTitle || DEFAULT_SITE_TITLE),
+    home_page_url: feedOrigin,
+    feed_url: `${feedOrigin}/feed.json`,
+    description: localizedSiteDescription(lang, settings.siteDescription || DEFAULT_SITE_DESCRIPTION),
+    language: RSS_LANG_TAGS[lang],
+    items,
+  }
+  return { json: JSON.stringify(payload), degraded: !dbOk }
+}
+
+function refreshFeedJson(request: Request, lang: PostLanguage): Promise<string> {
+  const running = jsonFeedInflight.get(lang)
+  if (running) return running
+  const task = (async () => {
+    const { json, degraded } = await buildFeedJson(request, lang)
+    const prev = jsonFeedCache.get(lang)
+    if (degraded && prev && !prev.degraded) return prev.json
+    jsonFeedCache.set(lang, { json, at: Date.now(), degraded })
+    return json
+  })().finally(() => jsonFeedInflight.delete(lang))
+  jsonFeedInflight.set(lang, task)
+  return task
+}
+
+function feedJsonResponse(json: string, cacheStatus: 'HIT' | 'STALE' | 'MISS'): Response {
+  return new Response(json, {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/feed+json; charset=utf-8',
+      'Cache-Control': 'public, max-age=300, s-maxage=600, stale-while-revalidate=1800',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Cache-Status': cacheStatus,
+    },
+  })
+}
+
+/** GET /feed.json：?lang=zh|en|ru，缺省按主机名判断。 */
+export async function handleFeedJson(request: Request): Promise<Response> {
+  const url = new URL(request.url)
+  const langParam = url.searchParams.get('lang')
+  const lang: PostLanguage = langParam && isPostLanguage(langParam) ? langParam : localeFromHostname(url.hostname)
+  const cached = jsonFeedCache.get(lang)
+  if (cached) {
+    const stale = cached.degraded || Date.now() - cached.at >= RSS_TTL
+    if (stale) runInBackground(refreshFeedJson(request, lang))
+    return feedJsonResponse(cached.json, stale ? 'STALE' : 'HIT')
+  }
+  try {
+    return feedJsonResponse(await refreshFeedJson(request, lang), 'MISS')
+  } catch (err) {
+    console.error('[feed.json] build failed:', err)
+    return new Response('{"error":"feed temporarily unavailable"}', {
+      status: 503,
+      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
     })
   }
 }

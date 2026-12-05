@@ -189,6 +189,11 @@ export interface RenderOptions {
    * （不含 <pre> 围栏块）。只在课程渲染入口开启；文章/评论的代码样本不受影响。
    */
   inlineCodeEmphasis?: boolean
+  /**
+   * 文章正文：给围栏代码块加语言标签与复制按钮（按钮由文章页事件委托处理）。
+   * 导出、评论、课程等场景不开启，保持原有干净输出。
+   */
+  codeTools?: boolean
 }
 
 export function renderMarkdown(source: string, headingShift = 0, options: RenderOptions = {}) {
@@ -441,9 +446,12 @@ export function renderMarkdown(source: string, headingShift = 0, options: Render
           return `<div class="mermaid-source" data-mermaid-graph="1">${code}</div>\n`
         }
         const langStr = (lang || '').match(/^\S*/)?.[0] || ''
-        return langStr
-          ? `<pre><code class="language-${escapeHtml(langStr)}">${code}</code></pre>\n`
-          : `<pre><code>${code}</code></pre>\n`
+        const pre = langStr
+          ? `<pre><code class="language-${escapeHtml(langStr)}">${code}</code></pre>`
+          : `<pre><code>${code}</code></pre>`
+        if (!options.codeTools) return `${pre}\n`
+        const label = escapeHtml((langStr || 'code').toUpperCase())
+        return `<div class="code-block-shell"><div class="code-block-head"><span class="code-block-lang">${label}</span><button type="button" class="code-copy" data-code-copy aria-label="Copy code"><svg class="code-copy-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg><svg class="code-copy-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></button></div>${pre}</div>\n`
       },
     },
 

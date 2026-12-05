@@ -398,7 +398,9 @@ export default {
           p.startsWith('/node_modules/') ||
           p.startsWith('/.content-collections/') ||
           (p.startsWith('/public/') && url.searchParams.has('import')) ||
-          /\.(?:[cm]?[jt]sx?|css|json|map)$/i.test(p)
+          // /feed.json 是动态 JSON Feed，不是 Vite 模块；其余 .json 仍交给 dev 中间件
+          (p !== '/feed.json' && /\.json$/i.test(p)) ||
+          /\.(?:[cm]?[jt]sx?|css|map)$/i.test(p)
         if (isViteModulePath) {
           return env.ASSETS.fetch(request)
         }
@@ -519,7 +521,7 @@ export default {
       // /rss.xml 与 /sitemap.xml 的内容取决于查询参数（?raw=1 / ?lang=），且可能是 XML。
       // 若按 pathname 进入 HTML 三级缓存，浏览器点「中文」(?raw=1) 会命中缓存的说明页，
       // 表现为「点了没反应 / 又回到说明页 / 加载很慢」——必须整体绕过 HTML 缓存。
-      const isFeedOrSitemap = routePath === '/rss.xml' || routePath === '/sitemap.xml'
+      const isFeedOrSitemap = routePath === '/rss.xml' || routePath === '/sitemap.xml' || routePath === '/feed.json'
       const cacheableHtml =
         acceptsHtml && !isFeedOrSitemap && !isElDeepLinkAsset && !isPlayPage && !isAdminPagePath(routePath) && !routePath.startsWith('/api/') && !routePath.startsWith('/egg/') && !routePath.startsWith('/preview/')
       const kv = env.SG_CACHE

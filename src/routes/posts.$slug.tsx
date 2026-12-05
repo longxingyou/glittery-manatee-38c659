@@ -1,8 +1,10 @@
 import { createFileRoute, Link, notFound } from '@tanstack/react-router'
 import { CalendarDays, Check, Clock3, Download, Globe, Hash, History, ListTodo, Printer, Share2, UserRound } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArticleBreadcrumb, ArticleConnections, ArticleSeriesBanner, InternalLinkPreview, PostPager, ReaderTools } from '@/components/article-enhance'
+import { ArticleBreadcrumb, ArticleConnections, ArticleSeriesBanner, InternalLinkPreview, PostOutdatedNotice, PostPager, ReaderTools } from '@/components/article-enhance'
+import { ArticleImageLightbox, useArticleImageLightbox } from '@/components/article-lightbox'
 import { ArticleOutline } from '@/components/article-outline'
+import { useCodeBlockTools } from '@/components/code-block-tools'
 import { CommentSection } from '@/components/comment-section'
 import { ScrollOrb } from '@/components/scroll-orb'
 import { AttachmentPanel, publicServerFns } from '@/components/public-fns'
@@ -155,9 +157,11 @@ function RouteComponent() {
   const eggFrameRef = useRef<HTMLIFrameElement>(null)
   const [eggMenuOpen, setEggMenuOpen] = useState(false)
   useMermaidLazy(articleRef)
+  useCodeBlockTools(articleRef, post.slug)
+  const lightbox = useArticleImageLightbox(articleRef)
   // markdown 产物一次计算、两处复用（正文渲染 + SSR 大纲提取），
   // 使大纲按钮直接进入首屏 HTML（不依赖水合，弱网下也可见）
-  const articleHtml = useMemo(() => renderMarkdown(post.content), [post.content])
+  const articleHtml = useMemo(() => renderMarkdown(post.content, 0, { codeTools: true }), [post.content])
   const initialHeadings = useMemo(() => extractHeadingsFromHtml(articleHtml), [articleHtml])
   // 待办数量：Obsidian callout `> [!todo]` 与常见 `TODO:` 行都算，只作提示不阻断阅读
   const postSeries = useMemo(() => {
@@ -370,7 +374,11 @@ function RouteComponent() {
             series={postSeries ? { name: postSeries.name, slug: postSeries.slug } : undefined}
             title={post.title}
           />
-          <ArticleSeriesBanner series={postSeries} />
+          <ArticleSeriesBanner
+            series={postSeries}
+            parts={connections?.seriesParts}
+            currentSlug={post.slug}
+          />
           <header className="article-header">
             <div className="article-kicker">// FIELD_NOTE_{post.date.replaceAll('-', '')}</div>
             <h1>{post.title}</h1>
@@ -419,6 +427,7 @@ function RouteComponent() {
               </div>
             )}
           </header>
+          <PostOutdatedNotice date={post.date} updatedAt={post.updatedAt} />
           <div className="article-rule" />
           <ArticleConnections connections={connections} />
           <div
@@ -433,6 +442,7 @@ function RouteComponent() {
           </article>
           <ArticleOutline containerRef={articleRef} docId={post.slug} initialHeadings={initialHeadings} />
           <ScrollOrb targetRef={articleRef} />
+          <ArticleImageLightbox image={lightbox.image} onClose={lightbox.close} />
         </div>
       </div>
     </div>

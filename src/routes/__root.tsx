@@ -9,7 +9,7 @@ import '../styles.css'
 import { DEFAULT_SITE_DESCRIPTION, DEFAULT_SITE_TITLE, type CategoryLabel } from '@/lib/utils'
 import { getPublicOrigin, getWorkerOrigin } from '@/lib/server-env'
 import { I18nProvider, setCategoryLabels, useT } from '@/lib/i18n'
-import { HTML_LANG, OG_LOCALE, absoluteLocalizedUrl, alternateLinks, localeFromHostname, normalizeLang } from '@/lib/locale'
+import { HTML_LANG, OG_LOCALE, absoluteLocalizedUrl, alternateLinks, localeFromHostname, localizedOrigin, normalizeLang, readLangCookie } from '@/lib/locale'
 import { localizedSiteDescription, localizedSiteTitle } from '@/lib/seo'
 import { initFontPrefs } from '@/lib/font-prefs'
 
@@ -252,6 +252,14 @@ export const Route = createRootRoute({
       description: siteDescription,
       ...(origin ? { url: absoluteLocalizedUrl(origin, lang, '/') } : {}),
     }
+    // Person：站点作者/维护者（与文章 BlogPosting 的 author 一致，不虚构身份信息）
+    const personLd = {
+      '@context': 'https://schema.org',
+      '@type': 'Person',
+      name: siteTitle.split(' · ')[0] || siteTitle,
+      description: siteDescription,
+      ...(origin ? { url: absoluteLocalizedUrl(origin, lang, '/') } : {}),
+    }
     return {
       meta: [
         { charSet: 'utf-8' },
@@ -309,7 +317,10 @@ export const Route = createRootRoute({
         ...homeCanonical,
         ...alternates,
       ],
-      scripts: [{ type: 'application/ld+json', children: JSON.stringify(websiteLd) }],
+      scripts: [
+        { type: 'application/ld+json', children: JSON.stringify(websiteLd) },
+        { type: 'application/ld+json', children: JSON.stringify(personLd) },
+      ],
     }
   },
   loader: async ({ location }: { location: { pathname: string } }) => {
@@ -486,6 +497,24 @@ function RootComponent() {
 
   // 客户端挂载后按需加载已选字体的 CSS（data-font 属性已由内联脚本在首帧前置好）
   useEffect(() => { initFontPrefs() }, [])
+
+  // 语言偏好记忆：默认域（中文）读到 en/ru 的 sg_lang Cookie 时跳到对应子域。
+  // 只读用户主动选择的 Cookie，不按 Accept-Language 跳转，避免边缘缓存按访客语言分片。
+  useEffect(() => {
+    const path = window.location.pathname
+    if (
+      path.startsWith('/admin') || path === '/mt-setup' || path.startsWith('/api/') ||
+      path === '/rss.xml' || path === '/sitemap.xml' || path === '/llms.txt' ||
+      path.startsWith('/preview/') || path.startsWith('/play/') || path.startsWith('/egg/') ||
+      path.startsWith('/export/')
+    ) return
+    const host = window.location.hostname.replace(/^www\./, '')
+    if (host !== 'loong.me.uk') return
+    const preferred = readLangCookie()
+    if (preferred !== 'en' && preferred !== 'ru') return
+    const target = `${localizedOrigin(window.location.origin, preferred)}${path}${window.location.search}${window.location.hash}`
+    if (target !== window.location.href) window.location.replace(target)
+  }, [])
 
   // 生产环境注册 Service Worker，提供离线阅读已访问文章的能力。
   // 策略为导航 network-first（在线始终新鲜）、静态资源 cache-first，对在线用户零影响。

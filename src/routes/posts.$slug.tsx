@@ -1,7 +1,7 @@
 import { createFileRoute, Link, notFound } from '@tanstack/react-router'
 import { CalendarDays, Check, Clock3, Download, Globe, Hash, History, ListTodo, Printer, Share2, UserRound } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArticleBreadcrumb, ArticleConnections, ArticleSeriesBanner, PostPager, ReaderTools } from '@/components/article-enhance'
+import { ArticleBreadcrumb, ArticleConnections, ArticleSeriesBanner, InternalLinkPreview, PostPager, ReaderTools } from '@/components/article-enhance'
 import { ArticleOutline } from '@/components/article-outline'
 import { CommentSection } from '@/components/comment-section'
 import { ScrollOrb } from '@/components/scroll-orb'
@@ -426,6 +426,7 @@ function RouteComponent() {
             className="markdown-body post-body"
             dangerouslySetInnerHTML={{ __html: articleHtml }}
           />
+          <InternalLinkPreview containerRef={articleRef} links={connections?.outgoing ?? null} />
           <PostPager prev={connections?.prev ?? null} next={connections?.next ?? null} />
           <AttachmentPanel postSlug={post.slug} />
           <CommentSection postSlug={post.slug} />

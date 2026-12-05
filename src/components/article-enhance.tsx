@@ -1,5 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import { ArrowLeft, ArrowRight, Bookmark, BookmarkCheck, Layers, Link2, Maximize2, Minimize2, Minus, PenLine, Plus } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useCatName, useT } from '@/lib/i18n'
 import type { PostConnections, PostLinkRef, PostSeriesInfo } from '@/lib/post-links'
 
@@ -165,5 +167,118 @@ export function ReaderTools({ fontSize, onFontSize, focus, onToggleFocus, onCorr
         <PenLine size={12} />{t('post.tools.correct')}
       </button>
     </div>
+  )
+}
+
+type LinkPreviewState = {
+  link: PostLinkRef
+  context: string
+  rect: { left: number; top: number; bottom: number }
+}
+
+/**
+ * 正文内链悬停预览：鼠标悬停 / 键盘聚焦 `/posts/...` 链接时，
+ * 在链接旁浮出一张小卡片，显示标题、摘要、日期分类，以及该链接所在句子的上下文。
+ * 只在已加载互链数据（当前语言）内生效，数据缺失时静默跳过。
+ */
+export function InternalLinkPreview({
+  containerRef,
+  links,
+}: {
+  containerRef: { current: HTMLElement | null }
+  links: PostLinkRef[] | null
+}) {
+  const t = useT()
+  const catName = useCatName()
+  const [preview, setPreview] = useState<LinkPreviewState | null>(null)
+
+  useEffect(() => {
+    const root = containerRef.current
+    if (!root || !links || links.length === 0) return
+    const bySlug = new Map(links.map((link) => [link.slug, link]))
+    let current: HTMLAnchorElement | null = null
+
+    const anchorFrom = (target: EventTarget | null): HTMLAnchorElement | null => {
+      if (!(target instanceof Element)) return null
+      const anchor = target.closest('a[href*="/posts/"]')
+      return anchor instanceof HTMLAnchorElement && root.contains(anchor) ? anchor : null
+    }
+
+    const showFor = (anchor: HTMLAnchorElement) => {
+      let path = ''
+      try { path = new URL(anchor.href, window.location.origin).pathname } catch { return }
+      const match = path.match(/^\/posts\/([^/?#]+)/)
+      if (!match?.[1]) return
+      let slug = match[1]
+      try { slug = decodeURIComponent(slug) } catch { /* 保留原样 */ }
+      const link = bySlug.get(slug)
+      if (!link) return
+      const context = (anchor.closest('p, li, blockquote, td')?.textContent || '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 180)
+      const rect = anchor.getBoundingClientRect()
+      current = anchor
+      setPreview({ link, context, rect: { left: rect.left, top: rect.top, bottom: rect.bottom } })
+    }
+
+    const hide = () => { current = null; setPreview(null) }
+
+    const onOver = (event: MouseEvent) => {
+      const anchor = anchorFrom(event.target)
+      if (anchor) showFor(anchor)
+    }
+    const onOut = (event: MouseEvent) => {
+      if (current && event.relatedTarget instanceof Node && current.contains(event.relatedTarget)) return
+      if (current) hide()
+    }
+    const onFocusIn = (event: FocusEvent) => {
+      const anchor = anchorFrom(event.target)
+      if (anchor) showFor(anchor)
+    }
+
+    root.addEventListener('mouseover', onOver)
+    root.addEventListener('mouseout', onOut)
+    root.addEventListener('focusin', onFocusIn)
+    root.addEventListener('focusout', hide)
+    window.addEventListener('scroll', hide, true)
+    window.addEventListener('resize', hide)
+    return () => {
+      root.removeEventListener('mouseover', onOver)
+      root.removeEventListener('mouseout', onOut)
+      root.removeEventListener('focusin', onFocusIn)
+      root.removeEventListener('focusout', hide)
+      window.removeEventListener('scroll', hide, true)
+      window.removeEventListener('resize', hide)
+    }
+  }, [containerRef, links])
+
+  if (!preview) return null
+  const width = Math.min(340, window.innerWidth - 24)
+  const left = Math.max(12, Math.min(preview.rect.left, window.innerWidth - width - 12))
+  const below = preview.rect.bottom + 10
+  const placeAbove = below + 180 > window.innerHeight
+  const style = placeAbove
+    ? { left, width, bottom: window.innerHeight - preview.rect.top + 10 }
+    : { left, width, top: below }
+
+  return createPortal(
+    <div className="link-preview" role="tooltip" style={style}>
+      <div className="link-preview-title">{preview.link.title}</div>
+      {preview.link.summary ? <p className="link-preview-summary">{preview.link.summary}</p> : null}
+      <div className="link-preview-meta">
+        <span>{preview.link.date}</span>
+        {preview.link.categories.length > 0 && (
+          <span>{preview.link.categories.map(catName).join(' · ')}</span>
+        )}
+      </div>
+      {preview.context && preview.context.length > preview.link.title.length + 8 && (
+        <div className="link-preview-context">
+          <span>{t('post.preview.context')}</span>
+          {preview.context}
+        </div>
+      )}
+    </div>,
+    document.body,
   )
 }

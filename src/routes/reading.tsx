@@ -8,7 +8,9 @@ import {
   clearHistory,
   listBookmarks,
   listHistory,
+  listReadingProgress,
   removeBookmark,
+  setReadingProgress,
   subscribeLocalReading,
   type LocalReadingEntry,
 } from '@/lib/local-reading'
@@ -25,12 +27,14 @@ function RouteComponent() {
   const dateLocale = lang === 'zh' ? 'zh-CN' : lang === 'ru' ? 'ru-RU' : 'en-US'
   const [bookmarks, setBookmarks] = useState<LocalReadingEntry[]>([])
   const [history, setHistory] = useState<LocalReadingEntry[]>([])
+  const [progress, setProgress] = useState<Record<string, number>>({})
   const [ready, setReady] = useState(false)
 
   useEffect(() => {
     const sync = () => {
       setBookmarks(listBookmarks())
       setHistory(listHistory())
+      setProgress(listReadingProgress())
       setReady(true)
     }
     sync()
@@ -73,6 +77,8 @@ function RouteComponent() {
                         stamp={entry.savedAt ? `${t('reading.savedAt')} ${stamp(entry.savedAt)}` : ''}
                         removeLabel={t('reading.remove')}
                         onRemove={() => removeBookmark(entry.slug)}
+                        progress={progress[entry.slug] ?? 0}
+                        onProgress={(value) => setReadingProgress(entry.slug, value)}
                       />
                     ))}
                   </ul>
@@ -99,6 +105,8 @@ function RouteComponent() {
                         entry={entry}
                         meta={`${entry.date}${entry.categories.length ? ` · ${entry.categories.map(catName).join(' · ')}` : ''}`}
                         stamp={entry.readAt ? `${t('reading.readAt')} ${stamp(entry.readAt)}` : ''}
+                        progress={progress[entry.slug] ?? 0}
+                        onProgress={(value) => setReadingProgress(entry.slug, value)}
                       />
                     ))}
                   </ul>
@@ -124,19 +132,39 @@ function ReadingRow({
   stamp,
   removeLabel,
   onRemove,
+  progress,
+  onProgress,
 }: {
   entry: LocalReadingEntry
   meta: string
   stamp: string
   removeLabel?: string
   onRemove?: () => void
+  progress: number
+  onProgress: (value: number) => void
 }) {
+  const t = useT()
   return (
     <li className="reading-item">
-      <Link to="/posts/$slug" params={{ slug: entry.slug }} className="reading-link">
-        <span className="reading-title">{entry.title}</span>
-        <span className="reading-meta">{meta}{stamp ? ` · ${stamp}` : ''}</span>
-      </Link>
+      <div className="reading-entry">
+        <Link to="/posts/$slug" params={{ slug: entry.slug }} className="reading-link">
+          <span className="reading-title">{entry.title}</span>
+          <span className="reading-meta">{meta}{stamp ? ` · ${stamp}` : ''}</span>
+        </Link>
+        <label className="reading-progress">
+          <span className="reading-progress-label">{t('reading.progress')}</span>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={5}
+            value={progress}
+            onChange={(event) => onProgress(Number(event.target.value))}
+            aria-label={t('reading.progress.aria', { title: entry.title })}
+          />
+          <b>{progress}%</b>
+        </label>
+      </div>
       {onRemove && (
         <button type="button" className="reading-remove" onClick={onRemove} title={removeLabel} aria-label={removeLabel}>
           <Trash2 size={13} />

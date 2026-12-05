@@ -27,6 +27,35 @@ export const HREFLANG: Record<Lang, string> = {
 
 export const ALL_LANGS: readonly Lang[] = ['zh', 'en', 'ru']
 
+const LANG_COOKIE = 'sg_lang'
+const LANG_COOKIE_MAX_AGE = 60 * 60 * 24 * 365
+
+/** 语言 Cookie 的 Domain：只有 loong.me.uk 需要跨子域共享；localhost/IP 用 host-only。 */
+function languageCookieDomain(hostname: string): string | null {
+  const host = (hostname || '').toLowerCase()
+  if (!host || host === 'localhost' || /^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return null
+  if (host === 'loong.me.uk' || host.endsWith('.loong.me.uk')) return '.loong.me.uk'
+  return null
+}
+
+/** 记录用户主动选择的语言（与 localStorage 的 sg_lang 同步，另供跨子域跳转读取）。 */
+export function writeLangCookie(lang: Lang): void {
+  if (typeof document === 'undefined') return
+  const domain = languageCookieDomain(window.location.hostname)
+  const secure = window.location.protocol === 'https:' ? '; Secure' : ''
+  document.cookie = `${LANG_COOKIE}=${lang}; Path=/; Max-Age=${LANG_COOKIE_MAX_AGE}; SameSite=Lax`
+    + `${domain ? `; Domain=${domain}` : ''}${secure}`
+}
+
+export function readLangCookie(): Lang | null {
+  if (typeof document === 'undefined') return null
+  for (const part of document.cookie.split(';')) {
+    const [key, value] = part.trim().split('=')
+    if (key === LANG_COOKIE && (value === 'zh' || value === 'en' || value === 'ru')) return value
+  }
+  return null
+}
+
 export function normalizeLang(value: unknown): Lang {
   return value === 'en' || value === 'ru' ? value : 'zh'
 }

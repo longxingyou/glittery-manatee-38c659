@@ -19,6 +19,8 @@ export type LocalReadingEntry = {
 
 const BOOKMARKS_KEY = 'sg-bookmarks:v1'
 const HISTORY_KEY = 'sg-reading-history:v1'
+// 阅读进度单独一个键：调整进度是高频写入，避免每次重写收藏/历史数组
+const META_KEY = 'sg-reading-meta:v1'
 const CHANGE_EVENT = 'sg-local-reading-change'
 const MAX_BOOKMARKS = 100
 const MAX_HISTORY = 30
@@ -77,6 +79,60 @@ export function listHistory(): LocalReadingEntry[] {
   return readList(HISTORY_KEY).sort((a, b) => (b.readAt || 0) - (a.readAt || 0))
 }
 
+type ReadingMetaMap = Record<string, { progress: number; updatedAt: number }>
+
+function readMeta(): ReadingMetaMap {
+  if (typeof localStorage === 'undefined') return {}
+  try {
+    const parsed = JSON.parse(localStorage.getItem(META_KEY) || '{}')
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const out: ReadingMetaMap = {}
+    for (const [slug, raw] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!raw || typeof raw !== 'object') continue
+      const value = raw as { progress?: unknown; updatedAt?: unknown }
+      if (typeof value.progress !== 'number' || !Number.isFinite(value.progress)) continue
+      out[slug] = {
+        progress: Math.max(0, Math.min(100, Math.round(value.progress))),
+        updatedAt: typeof value.updatedAt === 'number' ? value.updatedAt : 0,
+      }
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+function writeMeta(meta: ReadingMetaMap): void {
+  if (typeof localStorage === 'undefined') return
+  try {
+    localStorage.setItem(META_KEY, JSON.stringify(meta))
+    window.dispatchEvent(new CustomEvent(CHANGE_EVENT))
+  } catch {
+    /* 隐私模式/配额已满：静默失败 */
+  }
+}
+
+/** slug → 进度（0–100），供阅读书架一次性订阅渲染 */
+export function listReadingProgress(): Record<string, number> {
+  const meta = readMeta()
+  const out: Record<string, number> = {}
+  for (const [slug, value] of Object.entries(meta)) out[slug] = value.progress
+  return out
+}
+
+export function readingProgressOf(slug: string): number {
+  return readMeta()[slug]?.progress ?? 0
+}
+
+/** 设置阅读进度；0 表示清除该条进度记录 */
+export function setReadingProgress(slug: string, progress: number): void {
+  const meta = readMeta()
+  const next = Math.max(0, Math.min(100, Math.round(progress)))
+  if (next === 0) delete meta[slug]
+  else meta[slug] = { progress: next, updatedAt: Date.now() }
+  writeMeta(meta)
+}
+
 export function isBookmarked(slug: string): boolean {
   return readList(BOOKMARKS_KEY).some((entry) => entry.slug === slug)
 }
@@ -114,7 +170,7 @@ export function clearHistory(): void {
 export function subscribeLocalReading(callback: () => void): () => void {
   if (typeof window === 'undefined') return () => {}
   const onStorage = (event: StorageEvent) => {
-    if (event.key === BOOKMARKS_KEY || event.key === HISTORY_KEY) callback()
+    if (event.key === BOOKMARKS_KEY || event.key === HISTORY_KEY || event.key === META_KEY) callback()
   }
   window.addEventListener(CHANGE_EVENT, callback)
   window.addEventListener('storage', onStorage)

@@ -1,13 +1,15 @@
 import { Link } from '@tanstack/react-router'
 import { useT } from '@/lib/i18n'
 
-type ToolKey = 'periodic' | 'russian' | 'lessons' | 'chem' | 'reading' | 'series'
+export type ToolKey = 'periodic' | 'russian' | 'lessons' | 'chem' | 'chemlab' | 'reading' | 'series'
 
-const TOOLS: Array<{ key: ToolKey; to: string }> = [
+/** 公开工具页的统一入口表：ToolLinks 与 /tools 索引页共用，避免两处漂移。 */
+export const TOOLS: Array<{ key: ToolKey; to: string }> = [
   { key: 'periodic', to: '/periodic-table' },
   { key: 'russian', to: '/russian' },
   { key: 'lessons', to: '/lessons' },
   { key: 'chem', to: '/chem-nomenclature' },
+  { key: 'chemlab', to: '/chem-lab' },
   { key: 'reading', to: '/reading' },
   { key: 'series', to: '/series' },
 ]
@@ -26,6 +28,7 @@ export function ToolLinks({ current }: { current?: ToolKey }) {
       <div className="tool-links-head">
         <h2 id="tool-links-title">{t('tools.more.title')}</h2>
         <span>{t('tools.more.desc')}</span>
+        <Link to="/tools" className="tool-links-all">{t('tools.all')} →</Link>
       </div>
       <div className="tool-links-grid">
         {items.map((item) => (

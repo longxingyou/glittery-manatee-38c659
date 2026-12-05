@@ -1028,6 +1028,54 @@ function useMarkdownEditor(initial: string) {
   } }
 }
 
+// 编辑器本地草稿：只存表单字段与正文，每 20 秒写一次 localStorage。
+// 与服务器保存无关；保存成功后立即删除，避免下次误提示「恢复草稿」。
+type EditorDraftForm = {
+  title: string
+  slug: string
+  summary: string
+  categories: string[]
+  status: PostStatus
+  date: string
+  language: PostLanguage
+  translationKey: string | null
+  downloadable: boolean
+  author: string
+  series: string
+  seriesOrder: number
+}
+
+type EditorDraft = {
+  savedAt: number
+  form: EditorDraftForm
+  content: string
+}
+
+const EDITOR_DRAFT_PREFIX = 'sg-editor-draft:v1'
+
+function editorDraftKey(editId: number | null, translateFrom: number | null): string {
+  if (editId && Number.isInteger(editId) && editId > 0) return `${EDITOR_DRAFT_PREFIX}:post-${editId}`
+  if (translateFrom && Number.isInteger(translateFrom) && translateFrom > 0) return `${EDITOR_DRAFT_PREFIX}:translate-${translateFrom}`
+  return `${EDITOR_DRAFT_PREFIX}:new`
+}
+
+function readEditorDraft(key: string): EditorDraft | null {
+  if (typeof localStorage === 'undefined') return null
+  try {
+    const raw = JSON.parse(localStorage.getItem(key) || 'null') as Partial<EditorDraft> | null
+    if (!raw || typeof raw.savedAt !== 'number' || !raw.form || typeof raw.content !== 'string') return null
+    const form = raw.form as EditorDraftForm
+    if (typeof form.title !== 'string' || typeof form.slug !== 'string') return null
+    return {
+      savedAt: raw.savedAt,
+      content: raw.content,
+      form: { ...form, categories: Array.isArray(form.categories) ? form.categories : [] },
+    }
+  } catch {
+    return null
+  }
+}
+
 // 翻译组代表排序：中文原文优先
 const POST_LANG_ORDER: Record<PostLanguage, number> = { zh: 0, en: 1, ru: 2 }
 
@@ -1075,6 +1123,29 @@ export function PostEditorPage() {
   })
   const [preview, setPreview] = React.useState(true)
   const editor = useMarkdownEditor('')
+  const draftKey = editorDraftKey(editId, translateFrom)
+  const [pendingDraft, setPendingDraft] = React.useState<EditorDraft | null>(null)
+  const [draftChecked, setDraftChecked] = React.useState(false)
+  // 最近一次写入的草稿签名：内容没变就不重复写 localStorage
+  const lastDraftRef = React.useRef('')
+  const draftSnapshotRef = React.useRef<{ form: EditorDraftForm; content: string } | null>(null)
+  draftSnapshotRef.current = {
+    form: {
+      title: bootstrap.title,
+      slug: bootstrap.slug,
+      summary: bootstrap.summary,
+      categories: bootstrap.categories,
+      status: bootstrap.status,
+      date: bootstrap.date,
+      language: bootstrap.language,
+      translationKey: bootstrap.translationKey,
+      downloadable: bootstrap.downloadable,
+      author: bootstrap.author,
+      series: bootstrap.series,
+      seriesOrder: bootstrap.seriesOrder,
+    },
+    content: editor.value,
+  }
   // 彩蛋文章模式：开启后正文由整页内容接管，访客点击进入独立页面
   const [eggMode, setEggMode] = React.useState(false)
   const [eggHtml, setEggHtml] = React.useState('')
@@ -1088,6 +1159,14 @@ export function PostEditorPage() {
   // 初始化：编辑模式加载文章详情；新建模式拉分类；带 translate 参数时按源文章预填译本
   React.useEffect(() => {
     let alive = true
+    const key = editorDraftKey(editId, translateFrom)
+    setPendingDraft(null)
+    setDraftChecked(false)
+    lastDraftRef.current = ''
+    // 记录“刚加载完、与服务端一致”的签名：内容没改就不生成草稿
+    const markClean = (form: EditorDraftForm, content: string) => {
+      lastDraftRef.current = JSON.stringify({ form, content })
+    }
     void (async () => {
       try {
         if (editId && Number.isInteger(editId) && editId > 0) {
@@ -1104,6 +1183,13 @@ export function PostEditorPage() {
             attachments, categoryOptions: categories, allPosts: posts,
           })
           editor.setValue(post.content)
+          markClean({
+            title: post.title, slug: post.slug, summary: post.summary,
+            categories: [...post.categories], status: post.status, date: post.date,
+            language: post.language, translationKey: post.translationKey,
+            downloadable: post.downloadable === true, author: post.author || '',
+            series: post.series || '', seriesOrder: post.seriesOrder || 0,
+          }, post.content)
           // 已有彩蛋：自动切换到彩蛋编辑模式
           const egg = await getPostEggFn({ data: { slug: post.slug } }).catch(() => null)
           if (alive && egg) {
@@ -1122,19 +1208,21 @@ export function PostEditorPage() {
           )
           const fallback = TRANSLATE_TARGET_ORDER.find((l) => !groupLangs.has(l)) ?? 'en'
           const nextLang = isPostLanguage(search.lang) && !groupLangs.has(search.lang) ? search.lang : fallback
+          const nextSlug = slugify(`${groupKey}-${nextLang}`)
+          const nextDate = new Date().toISOString().slice(0, 10)
           setBootstrap((b) => ({
             ...b,
             categoryOptions: categories,
             allPosts: posts,
             translationKey: groupKey,
             language: nextLang,
-            slug: slugify(`${groupKey}-${nextLang}`),
+            slug: nextSlug,
             title: post.title,
             summary: '',
             content: '',
             categories: [...post.categories],
             status: 'draft',
-            date: new Date().toISOString().slice(0, 10),
+            date: nextDate,
             author: post.author || '',
             series: post.series || '',
             seriesOrder: post.seriesOrder || 0,
@@ -1142,16 +1230,49 @@ export function PostEditorPage() {
           }))
           setTranslatingFrom(post.title)
           editor.setValue('')
+          markClean({
+            title: post.title, slug: nextSlug, summary: '',
+            categories: [...post.categories], status: 'draft', date: nextDate,
+            language: nextLang, translationKey: groupKey, downloadable: false,
+            author: post.author || '', series: post.series || '',
+            seriesOrder: post.seriesOrder || 0,
+          }, '')
         } else {
           const { categories, posts } = await getEditorBootstrapFn()
           if (!alive) return
           setBootstrap((b) => ({ ...b, categoryOptions: categories, allPosts: posts }))
         }
-      } catch (e) { flashErr(e) }
+        // 初始化完成后检查本地草稿；有就提示恢复，不直接覆盖服务端内容
+        const draft = readEditorDraft(key)
+        if (alive && draft) setPendingDraft(draft)
+      } catch (e) {
+        flashErr(e)
+      } finally {
+        if (alive) setDraftChecked(true)
+      }
     })()
     return () => { alive = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editId, translateFrom])
+
+  // 每 20 秒把当前表单与正文写入本地草稿；恢复提示未处理前暂停，避免空表单覆盖草稿
+  React.useEffect(() => {
+    // 彩蛋文章正文在 eggHtml 里，草稿模型不覆盖它；跳过自动保存，避免恢复出半套内容
+    if (!draftChecked || pendingDraft || eggMode) return
+    const timer = window.setInterval(() => {
+      const snapshot = draftSnapshotRef.current
+      if (!snapshot) return
+      const { form, content } = snapshot
+      if (!form.title && !form.summary && !content) return
+      const signature = JSON.stringify({ form, content })
+      if (signature === lastDraftRef.current) return
+      lastDraftRef.current = signature
+      try {
+        localStorage.setItem(draftKey, JSON.stringify({ savedAt: Date.now(), form, content }))
+      } catch { /* 隐私模式/配额已满：放弃自动保存 */ }
+    }, 20_000)
+    return () => window.clearInterval(timer)
+  }, [draftChecked, pendingDraft, draftKey, eggMode])
 
   // 可关联的翻译组：键 = 组内锚点 slug；同一组只展示一个代表（优先中文版）
   const translationGroups = React.useMemo(() => {
@@ -1226,6 +1347,22 @@ export function PostEditorPage() {
     })()
   }
 
+  const restoreDraft = () => {
+    if (!pendingDraft) return
+    setBootstrap((b) => ({ ...b, ...pendingDraft.form }))
+    editor.setValue(pendingDraft.content)
+    setPendingDraft(null)
+    setMsg({ kind: 'ok', text: t('admin.editor.draft.restored') })
+  }
+
+  const discardDraft = () => {
+    try { localStorage.removeItem(draftKey) } catch { /* ignore */ }
+    // 记录当前页面内容：丢弃后 20 秒内不会立刻又生成一份同样的草稿
+    const snapshot = draftSnapshotRef.current
+    lastDraftRef.current = snapshot ? JSON.stringify(snapshot) : ''
+    setPendingDraft(null)
+  }
+
   const submit = async (nextStatus?: PostStatus) => {
     setSaving(true); setMsg(null)
     try {
@@ -1257,6 +1394,16 @@ export function PostEditorPage() {
         setEggExisting(null)
         setEggHtml('')
       }
+      // 服务器已保存：本地草稿完成使命，立即清掉，避免下次误提示恢复
+      try { localStorage.removeItem(draftKey) } catch { /* ignore */ }
+      const savedSnapshot = draftSnapshotRef.current
+      lastDraftRef.current = savedSnapshot
+        ? JSON.stringify({
+            form: { ...savedSnapshot.form, slug: result.slug, status: nextStatus || bootstrap.status },
+            content: savedSnapshot.content,
+          })
+        : ''
+      setPendingDraft(null)
       setMsg({ kind: 'ok', text: nextStatus === 'published' ? t('admin.editor.published') : t('admin.editor.draft.saved') })
       if (!bootstrap.id) navigate({ to: '/admin/posts/$id', params: { id: String(result.id) } })
       // 保存后仅拉取附件（原来调 getPostForEditFn 会多拉 post+categories+allPosts，浪费 4× 查询）
@@ -1285,6 +1432,17 @@ export function PostEditorPage() {
       </div>
       {msg && <div className={`banner ${msg.kind === 'ok' ? 'ok' : 'error'}`}>{msg.text}</div>}
       {translatingFrom && <div className="banner">{t('admin.editor.translate.of', { title: translatingFrom })}</div>}
+      {pendingDraft && (
+        <div className="banner draft-restore">
+          <span>
+            {t('admin.editor.draft.found', {
+              time: new Date(pendingDraft.savedAt).toLocaleString(lang === 'zh' ? 'zh-CN' : lang === 'ru' ? 'ru-RU' : 'en-US'),
+            })}
+          </span>
+          <button type="button" className="ghost-button" onClick={restoreDraft}>{t('admin.editor.draft.restore')}</button>
+          <button type="button" className="ghost-button" onClick={discardDraft}>{t('admin.editor.draft.discard')}</button>
+        </div>
+      )}
 
       <div className="panel editor-meta">
         <div className="meta-row">

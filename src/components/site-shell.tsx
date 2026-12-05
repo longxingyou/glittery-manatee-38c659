@@ -1,4 +1,4 @@
-import { Link, useLocation } from '@tanstack/react-router'
+import { Link, useLocation, useNavigate } from '@tanstack/react-router'
 import {
   Atom,
   Bookmark,
@@ -21,7 +21,7 @@ import {
   UserRound,
   X,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { BrandEyes } from '@/components/brand-eyes'
 import {
   AuthRequestError,
@@ -651,13 +651,45 @@ function snippetFor(re: RegExp, text: string) {
 
 type CommentHit = Awaited<ReturnType<typeof myCommentsFn>>[number]
 
+/** 把命中关键词包成 <mark>；正则错误或零宽匹配时原样返回文本 */
+function Highlight({ text, query, regex }: { text: string; query: string; regex: boolean }) {
+  const nodes = useMemo<ReactNode>(() => {
+    const q = query.trim()
+    if (!text || !q) return text
+    let re: RegExp
+    try {
+      re = regex ? new RegExp(q, 'gi') : new RegExp(escapeRegExp(q), 'gi')
+    } catch {
+      return text
+    }
+    const out: ReactNode[] = []
+    let last = 0
+    let match: RegExpExecArray | null
+    while ((match = re.exec(text))) {
+      if (match[0] === '') { re.lastIndex += 1; continue }
+      if (match.index > last) out.push(text.slice(last, match.index))
+      out.push(<mark key={`${match.index}-${match[0]}`}>{match[0]}</mark>)
+      last = match.index + match[0].length
+      if (out.length > 60) break
+    }
+    if (last === 0) return text
+    if (last < text.length) out.push(text.slice(last))
+    return out
+  }, [text, query, regex])
+  return <>{nodes}</>
+}
+
 function SearchPalette({ open, onClose, user, isAdmin }: { open: boolean; onClose: () => void; user: AuthUser | null; isAdmin: boolean }) {
   const t = useT()
   const lang = useLang()
+  const catName = useCatName()
+  const navigate = useNavigate()
   const dateLocale = lang === 'zh' ? 'zh-CN' : lang === 'ru' ? 'ru-RU' : 'en-US'
   const [query, setQuery] = useState('')
   const [mode, setMode] = useState<SearchMode>('text')
   const [scope, setScope] = useState<'posts' | 'comments'>('posts')
+  const [category, setCategory] = useState('')
+  const [active, setActive] = useState(0)
   const [commentScope, setCommentScope] = useState<'mine' | 'all'>('mine')
   const [posts, setPosts] = useState<PostData[] | null>(null)
   const [loadError, setLoadError] = useState('')
@@ -739,9 +771,22 @@ function SearchPalette({ open, onClose, user, isAdmin }: { open: boolean; onClos
   // 搜索范围同样按当前语言折叠：同一篇文章只命中当前语言版本
   const visiblePosts = useMemo(() => (posts ? foldPostsForLang(posts, lang) : null), [posts, lang])
 
+  // 分类筛选：只列出当前语言可见文章里实际出现过的分类
+  const categoryOptions = useMemo(() => {
+    if (!visiblePosts) return []
+    const set = new Set<string>()
+    for (const post of visiblePosts) for (const c of post.categories) set.add(c)
+    return [...set].sort((a, b) => catName(a).localeCompare(catName(b)))
+  }, [visiblePosts, catName])
+
+  const pool = useMemo(() => {
+    if (!visiblePosts) return null
+    return category ? visiblePosts.filter((post) => post.categories.includes(category)) : visiblePosts
+  }, [visiblePosts, category])
+
   const results = useMemo<{ hits: SearchHit[]; regexError: boolean }>(() => {
     const q = query.trim()
-    if (!q || !visiblePosts) return { hits: [], regexError: false }
+    if (!q || !pool) return { hits: [], regexError: false }
     let re: RegExp
     if (mode === 'regex') {
       try {
@@ -769,8 +814,8 @@ function SearchPalette({ open, onClose, user, isAdmin }: { open: boolean; onClos
       return value
     }
     const scored: { hit: SearchHit; score: number; order: number }[] = []
-    for (let i = 0; i < visiblePosts.length; i++) {
-      const post = visiblePosts[i]!
+    for (let i = 0; i < pool.length; i++) {
+      const post = pool[i]!
       const raw = post.content || ''
       const titleText = post.title || ''
       const summaryText = post.summary || ''
@@ -805,12 +850,47 @@ function SearchPalette({ open, onClose, user, isAdmin }: { open: boolean; onClos
       return a.order - b.order
     })
     return { hits: scored.slice(0, 50).map((entry) => entry.hit), regexError: false }
-  }, [query, mode, visiblePosts])
+  }, [query, mode, pool])
+
+  const emptyQuery = query.trim() === ''
+  const recent = pool?.slice(0, 8) ?? []
+  const postList: SearchHit[] = emptyQuery
+    ? recent.map((post) => ({ post, field: 'title' as const, snippet: '' }))
+    : results.hits
+  const listLength = scope === 'posts' ? postList.length : (commentHits?.length ?? 0)
+
+  // 查询、模式、范围或分类变化后，把键盘选中项拉回第一条
+  useEffect(() => { setActive(0) }, [query, mode, scope, category, commentHits])
+
+  // 键盘选中项滚动进可视区域
+  useEffect(() => {
+    if (!open) return
+    const anchors = dialogRef.current?.querySelectorAll<HTMLAnchorElement>('.search-results li a')
+    anchors?.[active]?.scrollIntoView({ block: 'nearest' })
+  }, [active, open, query, scope, commentHits])
 
   if (!open) return null
 
-  const emptyQuery = query.trim() === ''
-  const recent = visiblePosts?.slice(0, 8) ?? []
+  const openActive = () => {
+    const slug = scope === 'posts' ? postList[active]?.post.slug : commentHits?.[active]?.postSlug
+    if (!slug) return
+    onClose()
+    void navigate({ to: '/posts/$slug', params: { slug } })
+  }
+
+  const onInputKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing) return
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      if (listLength > 0) setActive((i) => (i + 1) % listLength)
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      if (listLength > 0) setActive((i) => (i - 1 + listLength) % listLength)
+    } else if (event.key === 'Enter' && listLength > 0) {
+      event.preventDefault()
+      openActive()
+    }
+  }
 
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
@@ -822,6 +902,7 @@ function SearchPalette({ open, onClose, user, isAdmin }: { open: boolean; onClos
             ref={inputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={onInputKeyDown}
             placeholder={scope === 'posts' ? t('search.ph.posts') : (user || isAdmin) ? t('search.ph.comments') : t('search.ph.comments.guest')}
             aria-label={t('search.kw.aria')}
             disabled={scope === 'comments' && !user && !isAdmin}
@@ -841,6 +922,22 @@ function SearchPalette({ open, onClose, user, isAdmin }: { open: boolean; onClos
             </select>
           )}
         </div>
+        {scope === 'posts' && categoryOptions.length > 0 && (
+          <div className="search-filter-row">
+            <span>{t('search.category.label')}</span>
+            <select
+              className="search-category"
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+              aria-label={t('search.category.label')}
+            >
+              <option value="">{t('search.category.all')}</option>
+              {categoryOptions.map((name) => (
+                <option key={name} value={name}>{catName(name)}</option>
+              ))}
+            </select>
+          </div>
+        )}
         <p className="search-hint">
           {scope === 'posts'
             ? mode === 'text'
@@ -857,14 +954,19 @@ function SearchPalette({ open, onClose, user, isAdmin }: { open: boolean; onClos
         {scope === 'posts' ? (
           <>
             <ul className="search-results">
-              {(emptyQuery ? recent.map((post) => ({ post, field: 'title' as const, snippet: '' })) : results.hits).map((hit) => (
+              {postList.map((hit, index) => (
                 <li key={hit.post.slug}>
-                  <Link to="/posts/$slug" params={{ slug: hit.post.slug }} onClick={onClose}>
-                    <strong>{hit.post.title}</strong>
+                  <Link
+                    to="/posts/$slug"
+                    params={{ slug: hit.post.slug }}
+                    onClick={onClose}
+                    className={index === active ? 'active' : undefined}
+                  >
+                    <strong><Highlight text={hit.post.title} query={query} regex={mode === 'regex'} /></strong>
                     <span className="search-hit-meta">
                       {hit.post.date}
                       {!emptyQuery && <b className="search-hit-field">{hit.field === 'title' ? t('search.field.title') : hit.field === 'summary' ? t('search.field.summary') : t('search.field.content')}</b>}
-                      {hit.snippet && <em>{hit.snippet}</em>}
+                      {hit.snippet && <em><Highlight text={hit.snippet} query={query} regex={mode === 'regex'} /></em>}
                     </span>
                   </Link>
                 </li>
@@ -878,14 +980,19 @@ function SearchPalette({ open, onClose, user, isAdmin }: { open: boolean; onClos
         ) : (
           <>
             <ul className="search-results">
-              {(commentHits ?? []).map((c) => (
+              {(commentHits ?? []).map((c, index) => (
                 <li key={c.id} className="search-comment-item">
-                  <Link to="/posts/$slug" params={{ slug: c.postSlug }} onClick={onClose}>
+                  <Link
+                    to="/posts/$slug"
+                    params={{ slug: c.postSlug }}
+                    onClick={onClose}
+                    className={index === active ? 'active' : undefined}
+                  >
                     <strong>{c.postTitle}</strong>
                     <span className="search-hit-meta">
                       {new Date(c.createdAt).toLocaleString(dateLocale, { dateStyle: 'medium', timeStyle: 'short' })}
                       {isAdmin && commentScope === 'all' && <b className="search-hit-field">{c.userName}</b>}
-                      <em>{c.body}</em>
+                      <em><Highlight text={c.body} query={query} regex={false} /></em>
                     </span>
                   </Link>
                 </li>

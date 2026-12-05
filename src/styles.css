@@ -231,6 +231,13 @@ kbd { color: var(--faint); border: 1px solid var(--line); border-radius: 3px; pa
 .post-connection-chips a { padding: 3px 7px; border: 1px solid var(--line); border-radius: 3px; background: var(--panel); color: var(--muted); font-size: 11px; line-height: 1.4; }
 .post-connection-chips a:hover { color: var(--accent); border-color: var(--accent); }
 .post-connection-more { align-self: center; color: var(--faint); font: 10px ui-monospace, monospace; }
+/* 正文内链悬停预览：portal 到 body，避开正文 overflow 裁剪 */
+.link-preview { position: fixed; z-index: 10000; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); box-shadow: 0 12px 30px rgba(0,0,0,.35); pointer-events: none; }
+.link-preview-title { font-size: 13px; font-weight: 600; line-height: 1.45; }
+.link-preview-summary { margin: 5px 0 0; color: var(--muted); font-size: 11.5px; line-height: 1.6; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.link-preview-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; color: var(--faint); font: 10px ui-monospace, monospace; }
+.link-preview-context { margin-top: 7px; padding-top: 7px; border-top: 1px dashed var(--line); color: var(--muted); font-size: 11px; line-height: 1.6; }
+.link-preview-context span { display: inline-block; margin-right: 6px; color: var(--accent); font: 9px ui-monospace, monospace; letter-spacing: .08em; text-transform: uppercase; }
 
 /* 上下篇：同主分类内按日期，没有分类时按全站日期 */
 .post-pager { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 46px 0 10px; }
@@ -345,6 +352,11 @@ body:has(.outline-panel) .scroll-orb-tip { opacity: 0; visibility: hidden; point
 .reading-link:hover .reading-title { color: var(--accent); }
 .reading-title { overflow: hidden; color: var(--text); font-size: 14px; line-height: 1.45; text-overflow: ellipsis; white-space: nowrap; }
 .reading-meta { color: var(--faint); font: 10px ui-monospace, monospace; }
+.reading-entry { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 9px 0; }
+.reading-entry .reading-link { padding: 0; }
+.reading-progress { display: flex; align-items: center; gap: 8px; color: var(--faint); font: 9.5px ui-monospace, SFMono-Regular, Consolas, monospace; }
+.reading-progress input { flex: 1; min-width: 0; height: 14px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.reading-progress b { flex: none; min-width: 34px; text-align: right; color: var(--muted); font-weight: 500; }
 .reading-remove { flex: none; border: 0; background: none; color: var(--faint); padding: 6px; cursor: pointer; }
 .reading-remove:hover { color: var(--red); }
 .reading-empty { margin: 0; padding: 16px 0; color: var(--muted); font-size: 13px; }
@@ -1139,6 +1151,11 @@ button.title-command:hover { color: var(--text); border-color: var(--accent-2); 
 .search-hit-meta em { font-style: normal; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
 .search-hit-field { color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); border-radius: 3px; padding: 1px 6px; font-weight: 400; }
 .search-empty { margin: 14px 0 8px; color: var(--muted); font-size: 11.5px; text-align: center; }
+.search-filter-row { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; color: var(--faint); font: 10.5px ui-monospace, SFMono-Regular, Consolas, monospace; }
+.search-category { height: 28px; max-width: 180px; border: 1px solid var(--line); border-radius: 3px; background: var(--bg); color: var(--muted); padding: 0 7px; font: 11px var(--font-ui); }
+.search-category:focus { outline: 0; border-color: var(--accent-2); }
+.search-results li a.active { background: var(--panel-2); box-shadow: inset 2px 0 0 var(--accent); }
+.search-results mark { background: color-mix(in srgb, var(--accent) 26%, transparent); color: inherit; border-radius: 2px; padding: 0 1px; }
 
 /* 搜索面板手机端：输入框独占一行，模式按钮换行自然排布 */
 @media (max-width: 620px) {
@@ -6107,6 +6124,8 @@ body.sg-xdnmb-imm .admin-content { padding: 10px 12px 64px; }
   color: var(--muted);
 }
 .tool-links-head span { font-size: 12px; color: var(--faint); }
+.tool-links-all { margin-left: auto; color: var(--accent); font: 10px ui-monospace, SFMono-Regular, Consolas, monospace; }
+.tool-links-all:hover { text-decoration: underline; }
 .tool-links-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
@@ -6130,6 +6149,20 @@ body.sg-xdnmb-imm .admin-content { padding: 10px 12px 64px; }
 }
 .tool-link-name { font-size: 13px; font-weight: 600; }
 .tool-link-desc { font-size: 12px; line-height: 1.55; color: var(--muted); }
+
+/* /tools 工具索引 */
+.tools-index-list { list-style: none; margin: 26px 0 0; padding: 0; display: grid; gap: 8px; }
+.tools-index-item { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); text-decoration: none; transition: border-color .15s ease, background .15s ease; }
+.tools-index-item:hover { border-color: var(--accent); background: var(--panel-2); }
+.tools-index-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.tools-index-name { font-size: 14px; font-weight: 600; }
+.tools-index-desc { font-size: 12px; line-height: 1.55; color: var(--muted); }
+.tools-index-item svg { flex: none; color: var(--faint); }
+.tools-index-item:hover svg { color: var(--accent); }
+
+/* 编辑器本地草稿恢复提示 */
+.banner.draft-restore { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.banner.draft-restore > span { flex: 1 1 220px; }
 
 /* 错误提示：信息 + 可选重试按钮，窄屏自动换行 */
 .error-notice { align-items: flex-start; flex-wrap: wrap; }

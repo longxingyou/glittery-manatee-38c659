@@ -229,6 +229,7 @@ async function buildSitemap(request: Request): Promise<{ xml: string; degraded: 
     ...localizedUrlTags('/lessons', 'monthly', '0.7'),
     ...localizedUrlTags('/reading', 'monthly', '0.5'),
     ...localizedUrlTags('/series', 'weekly', '0.6'),
+    ...localizedUrlTags('/tools', 'monthly', '0.6'),
     // 化学命名法专题：首页 + 11 篇正文 + 交互实验室
     ...localizedUrlTags('/chem-nomenclature', 'monthly', '0.7'),
     ...LESSONS.filter((l) => l.book === 'chem-nom').flatMap((l) =>

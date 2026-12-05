@@ -65,6 +65,7 @@ const LessonsIndex = React.lazy(() => import('./components/lessons-index').then(
 const LessonPage = React.lazy(() => import('./components/lesson-page').then((m) => ({ default: m.LessonPage })))
 const XdnmbBrowser = React.lazy(() => import('./components/xdnmb-browser').then((m) => ({ default: m.XdnmbBrowser })))
 const StudyHub = React.lazy(() => import('./components/study-hub').then((m) => ({ default: m.StudyHub })))
+const ToolsIndex = React.lazy(() => import('./components/tools-index').then((m) => ({ default: m.ToolsIndex })))
 const AdminGateWrap = React.lazy(() => import('./components/ui/card').then((m) => ({ default: m.AdminGateWrap })))
 
 type AnyLazy = LazyExoticComponent<ComponentType<unknown>>
@@ -372,6 +373,20 @@ export const getRouter = async () => {
     },
   })
 
+  // /tools：公开工具索引（紧凑列表，入口与 ToolLinks 共用同一份数据）
+  const toolsRoute = createRoute({
+    path: '/tools',
+    getParentRoute: () => root,
+    head: ({ matches }) => pageHead(matches, '/tools', 'meta.tools.title', 'meta.tools.desc'),
+    component: function ToolsIndexPage() {
+      return (
+        <React.Suspense fallback={<AdminLoading />}>
+          <ToolsIndex />
+        </React.Suspense>
+      )
+    },
+  })
+
   // /chem-lab：交互实验室（同源 iframe 承载单文件 HTML）
   const chemLabRoute = createRoute({
     path: '/chem-lab',
@@ -416,6 +431,7 @@ export const getRouter = async () => {
     ...(hasPath('/lessons') ? [] : [lessonsRoute, lessonDetailRoute]),
     ...(hasPath('/chem-nomenclature') ? [] : [chemIndexRoute, chemDetailRoute]),
     ...(hasPath('/chem-lab') ? [] : [chemLabRoute]),
+    ...(hasPath('/tools') ? [] : [toolsRoute]),
   ]
 
   const router = createRouter({

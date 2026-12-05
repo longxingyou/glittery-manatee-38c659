@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { useSyncExternalStore } from 'react'
 import type { CategoryLabel } from './utils'
+import { writeLangCookie } from './locale'
 
 // ──────────────────────────────────────────────
 // 语言定义
@@ -136,6 +137,8 @@ export function I18nProvider({
   const setLang = React.useCallback((next: Lang) => {
     setLangState(next)
     try { localStorage.setItem(STORAGE_KEY, next) } catch { /* ignore */ }
+    // 跨子域记住语言：下次访问默认域时可自动回到 en./ru.
+    writeLangCookie(next)
     if (typeof document !== 'undefined') document.documentElement.lang = next === 'zh' ? 'zh-CN' : next
     // 通知非 React 模块
     try { window.dispatchEvent(new CustomEvent('sg-lang-change', { detail: next })) } catch { /* ignore */ }

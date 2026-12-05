@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 
 import { useT } from '@/lib/i18n'
+import { ErrorNotice } from './error-notice'
 
 const NET_API = '/api/net'
 
@@ -599,7 +600,15 @@ function VideoPanel() {
         />
         <button type="button" className="primary-button" disabled={busy} onClick={() => void play()}>{busy ? '…' : t('admin.net.video.play')}</button>
       </div>
-      {error && <div className="banner error" style={{ marginTop: 10 }}>{error}</div>}
+      {error && (
+        <ErrorNotice
+          message={error}
+          hint={t('error.notice.hint')}
+          onRetry={raw.trim() ? () => void play() : undefined}
+          retryDisabled={busy}
+          style={{ marginTop: 10 }}
+        />
+      )}
       {video && (
         <>
           {/* 模式切换：仅 B站支持嵌入/直链双模式；抖音/AcFun 固定单模式 */}
@@ -1101,7 +1110,15 @@ export function NetworkTools({ shared = false }: { shared?: boolean }) {
             <Braces size={14} /> {fetchBusy ? t('admin.net.acc.busy') : t('admin.net.acc.fetch')}
           </button>
         </div>
-        {fetchError && <div className="banner error" style={{ marginTop: 12 }}>{fetchError}</div>}
+        {fetchError && (
+          <ErrorNotice
+            message={fetchError}
+            hint={t('error.notice.hint')}
+            onRetry={() => void doFetchText()}
+            retryDisabled={fetchBusy}
+            style={{ marginTop: 12 }}
+          />
+        )}
         {fetchData?.body != null && (
           <div style={{ marginTop: 12 }}>
             <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 6, display: 'flex', gap: 12, flexWrap: 'wrap' }}>
@@ -1164,7 +1181,15 @@ export function NetworkTools({ shared = false }: { shared?: boolean }) {
             {t('admin.net.doh.self')}
           </button>
         </div>
-        {dohError && <div className="banner error" style={{ marginTop: 10 }}>{dohError}</div>}
+        {dohError && (
+          <ErrorNotice
+            message={dohError}
+            hint={t('error.notice.hint')}
+            onRetry={() => void doDoh()}
+            retryDisabled={dohBusy}
+            style={{ marginTop: 10 }}
+          />
+        )}
         {dohData && (
           <div style={{ marginTop: 14 }}>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', fontSize: 13 }}>
@@ -1247,7 +1272,15 @@ export function NetworkTools({ shared = false }: { shared?: boolean }) {
             <Search size={14} /> {searchBusy ? t('admin.net.search.busy') : t('admin.net.search.go')}
           </button>
         </div>
-        {searchError && <div className="banner error" style={{ marginTop: 12 }}>{searchError}</div>}
+        {searchError && (
+          <ErrorNotice
+            message={searchError}
+            hint={t('error.notice.hint')}
+            onRetry={() => void doSearch()}
+            retryDisabled={searchBusy}
+            style={{ marginTop: 12 }}
+          />
+        )}
         {searchResults.length > 0 && searchEngine && (
           <p style={{ color: 'var(--muted)', fontSize: 12, margin: '12px 0 0' }}>
             {t('admin.net.search.via')}: {searchEngine === 'fallback' ? 'Crossref + arXiv + DDG Instant Answer' : searchEngine === 'bing-cn' ? 'Bing 中国' : searchEngine === 'baidu' ? '百度' : searchEngine}

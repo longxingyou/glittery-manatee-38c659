@@ -2,9 +2,10 @@ import { createFileRoute, Link } from '@tanstack/react-router'
 import { ArrowLeft, Layers } from 'lucide-react'
 import { useMemo } from 'react'
 import { publicServerFns } from '@/components/public-fns'
-import { useT } from '@/lib/i18n'
+import { useT, tFor } from '@/lib/i18n'
 import { SeriesPalette } from '@/components/series-palette'
 import { collectionsToGroups, findSeries, mergeStaticPosts, type CollectionLike } from '@/lib/series'
+import { canonicalFor, langFor } from '@/lib/seo'
 import type { PostData } from '@/lib/utils'
 
 export const Route = createFileRoute('/series/$slug')({
@@ -17,12 +18,28 @@ export const Route = createFileRoute('/series/$slug')({
     ])
     return { posts: mergeStaticPosts(posts, staticPosts), slug: params.slug, collections }
   },
-  head: ({ loaderData }) => {
+  head: ({ loaderData, params, matches }) => {
     const group = loaderData
       ? collectionsToGroups(loaderData.collections, loaderData.posts).find((item) => item.slug === loaderData.slug)
         ?? findSeries(loaderData.posts, loaderData.slug)
       : null
-    return { meta: [{ title: group ? `${group.name} · 合集` : '合集 · 笔记' }] }
+    const lang = langFor(matches)
+    const name = group?.name || tFor(lang, 'meta.series.fallback')
+    const title = tFor(lang, 'meta.series.item.title', { name })
+    const description = tFor(lang, 'meta.series.item.desc', { name })
+    const canonical = canonicalFor(matches, `/series/${params.slug}`)
+    return {
+      meta: [
+        { title },
+        { name: 'description', content: description },
+        { property: 'og:title', content: title },
+        { property: 'og:description', content: description },
+        { property: 'og:url', content: canonical },
+        { name: 'twitter:title', content: title },
+        { name: 'twitter:description', content: description },
+      ],
+      links: [{ rel: 'canonical', href: canonical }],
+    }
   },
 })
 

@@ -2,6 +2,8 @@ import { createFileRoute, Link } from '@tanstack/react-router'
 import { Bookmark, Clock3, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useCatName, useLang, useT } from '@/lib/i18n'
+import { pageHead } from '@/lib/seo'
+import { ToolLinks } from '@/components/tool-links'
 import {
   clearHistory,
   listBookmarks,
@@ -13,7 +15,7 @@ import {
 
 export const Route = createFileRoute('/reading')({
   component: RouteComponent,
-  head: () => ({ meta: [{ title: '阅读书架 · 笔记' }] }),
+  head: ({ matches }) => pageHead(matches, '/reading', 'meta.reading.title', 'meta.reading.desc'),
 })
 
 function RouteComponent() {
@@ -40,7 +42,8 @@ function RouteComponent() {
     : '')
 
   return (
-    <div className="page-view">
+    <>
+      <div className="page-view">
       <div className="tabs-row">
         <div className="editor-tab active"><span className="md-icon">M↓</span>reading.md<span className="tab-dot" /></div>
       </div>
@@ -109,7 +112,9 @@ function RouteComponent() {
           )}
         </article>
       </div>
-    </div>
+      </div>
+      <ToolLinks current="reading" />
+    </>
   )
 }
 

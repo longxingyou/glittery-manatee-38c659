@@ -29,6 +29,10 @@ Syntax Garden is a TanStack Start application deployed on Cloudflare Workers (`w
 
 The blog content remains static for fast builds and straightforward editorial workflows, while comments use server-side persistence. Auth is fully self-hosted (no third-party identity widget): `/api/auth` issues signed JWTs, stores only token hashes for verification/reset links, and sets cookies directly on the returned `Response`. Without `RESEND_API_KEY` configured, new accounts are auto-confirmed (local development only). Raw HTML in Markdown is escaped, while KaTeX output is inserted only from locally rendered formula expressions.
 
+## Multilingual URLs
+
+Chinese is served from `loong.me.uk`, English from `en.loong.me.uk`, and Russian from `ru.loong.me.uk`. The language is derived from the request hostname (`src/lib/locale.ts`); do not add `/en` or `/ru` path prefixes. Canonical URLs, `hreflang` alternates, sitemap entries, RSS item links, and the language switcher all go through `src/lib/locale.ts`. The Worker keys HTML caches by hostname, bypasses build-time snapshots on `en`/`ru` (those pages use SSR plus edge/KV cache), and shares `sg_auth` across `*.loong.me.uk` via `Domain=.loong.me.uk`.
+
 ## Resource Consumption & Quota Register
 
 This register tracks all free-tier quotas and mitigations. Check monthly; treat any threshold breach as a deployment blocker until resolved.

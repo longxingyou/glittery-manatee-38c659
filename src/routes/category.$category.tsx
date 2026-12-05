@@ -2,8 +2,11 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useMemo } from 'react'
 import BlogPosts from '@/components/blog-posts'
 import { publicServerFns } from '@/components/public-fns'
-import { useCatName } from '@/lib/i18n'
+import { tFor, useCatName } from '@/lib/i18n'
 import { usePublishedPosts } from '@/lib/use-published-posts'
+import { canonicalFor, langFor } from '@/lib/seo'
+
+type CategoryLabel = { name: string; nameEn?: string | null; nameRu?: string | null }
 
 export const Route = createFileRoute('/category/$category')({
   component: RouteComponent,
@@ -11,6 +14,31 @@ export const Route = createFileRoute('/category/$category')({
     const all = await publicServerFns.publishedPostsFn()
     const posts = all.filter((post) => post.categories.includes(params.category))
     return { category: params.category, posts }
+  },
+  head: ({ params, matches }) => {
+    const lang = langFor(matches)
+    const labels = (matches[0]?.loaderData as { categories?: CategoryLabel[] } | undefined)?.categories
+    const label = labels?.find((item) => item.name === params.category)
+    const name = lang === 'en'
+      ? label?.nameEn || params.category
+      : lang === 'ru'
+        ? label?.nameRu || label?.nameEn || params.category
+        : params.category
+    const title = tFor(lang, 'meta.category.title', { name })
+    const description = tFor(lang, 'meta.category.desc', { name })
+    const canonical = canonicalFor(matches, `/category/${params.category}`)
+    return {
+      meta: [
+        { title },
+        { name: 'description', content: description },
+        { property: 'og:title', content: title },
+        { property: 'og:description', content: description },
+        { property: 'og:url', content: canonical },
+        { name: 'twitter:title', content: title },
+        { name: 'twitter:description', content: description },
+      ],
+      links: [{ rel: 'canonical', href: canonical }],
+    }
   },
 })
 function RouteComponent() {

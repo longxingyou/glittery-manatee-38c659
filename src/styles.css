@@ -6084,6 +6084,61 @@ body.sg-xdnmb-imm .admin-content { padding: 10px 12px 64px; }
   font-style: normal; font-size: 8px; animation: cabin-fish-bubble 1.4s ease-in-out infinite;
 }
 
+/* ── 公开工具页底部的「更多工具」互链 ── */
+.tool-links {
+  width: 100%;
+  max-width: 1180px;
+  margin: 30px auto 0;
+  padding: 18px 2px 8px;
+  border-top: 1px solid var(--line);
+}
+.tool-links-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.tool-links-head h2 {
+  margin: 0;
+  font: 600 11px ui-monospace, SFMono-Regular, Consolas, monospace;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.tool-links-head span { font-size: 12px; color: var(--faint); }
+.tool-links-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 8px;
+}
+.tool-link {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  text-decoration: none;
+  transition: border-color .15s ease, background .15s ease;
+}
+.tool-link:hover {
+  border-color: var(--accent);
+  background: var(--panel-2);
+}
+.tool-link-name { font-size: 13px; font-weight: 600; }
+.tool-link-desc { font-size: 12px; line-height: 1.55; color: var(--muted); }
+
+/* 错误提示：信息 + 可选重试按钮，窄屏自动换行 */
+.error-notice { align-items: flex-start; flex-wrap: wrap; }
+.error-notice > svg { flex: none; margin-top: 1px; }
+.error-notice-text { flex: 1 1 220px; min-width: 0; }
+.error-notice-hint { flex-basis: 100%; color: var(--muted); font-size: 12px; line-height: 1.55; }
+.error-notice button { flex: none; margin-left: 0; align-self: center; }
+
+
 /* Linux 彩蛋：nyan cat / cmatrix / sl */
 .cabin-tui.nyan-on .cabin-pet-cat pre {
   background: linear-gradient(90deg, #ff5f6d, #ffc371, #f9f871, #4ade80, #38bdf8, #a78bfa, #ff5f6d);

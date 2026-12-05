@@ -7,6 +7,8 @@ import { comments } from '../../db/schema.js'
 import { renderMarkdown } from '../lib/markdown.js'
 import { LESSONS } from '../lib/lessons.js'
 import { getEnv, getPublicOrigin, runInBackground } from '../lib/server-env.js'
+import { ALL_LANGS, localizedOrigin, localeFromHostname } from '../lib/locale.js'
+import { localizedSiteDescription, localizedSiteTitle } from '../lib/seo.js'
 import {
   TG_CHUNK_BYTES,
   TG_LOCAL_PART_BYTES,
@@ -84,19 +86,20 @@ const rssCache = new Map<PostLanguage, RssEntry>()
 const rssInflight = new Map<PostLanguage, Promise<string>>()
 
 function feedUrl(origin: string, lang: PostLanguage): string {
-  return lang === 'zh' ? `${origin}/rss.xml` : `${origin}/rss.xml?lang=${lang}`
+  return `${localizedOrigin(origin, lang)}/rss.xml`
 }
 
 async function buildRssXml(request: Request, lang: PostLanguage): Promise<{ xml: string; degraded: boolean }> {
   // 跨账号代理下 request.url 是 workers.dev（国内不可达），必须用规范源
   const origin = getPublicOrigin(request)
+  const feedOrigin = localizedOrigin(origin, lang)
   const [{ posts, dbOk }, settings] = await Promise.all([
     dbApi.listPublishedPostsDetailed(RSS_COLD_DB_TIMEOUT),
     dbApi.getPublicSettings(),
   ])
   // 与首页完全相同的折叠逻辑：同一翻译组只保留当前语言版本（缺译本按 en/组内回退）
   const items = foldPostsForLang(posts, lang).slice(0, 50).map((post) => {
-    const link = `${origin}/posts/${encodeURIComponent(post.slug)}`
+    const link = `${feedOrigin}/posts/${encodeURIComponent(post.slug)}`
     const html = renderMarkdown(post.content || post.summary || '')
     const description = stripTags(html).slice(0, 500)
     const pubDate = isNaN(new Date(post.date).getTime())
@@ -107,11 +110,13 @@ async function buildRssXml(request: Request, lang: PostLanguage): Promise<{ xml:
   }).join('')
   const now = new Date().toUTCString()
   const selfHref = feedUrl(origin, lang)
+  const siteTitle = localizedSiteTitle(lang, settings.siteTitle || DEFAULT_SITE_TITLE)
+  const siteDescription = localizedSiteDescription(lang, settings.siteDescription || DEFAULT_SITE_DESCRIPTION)
   const alternates = (['zh', 'en', 'ru'] as PostLanguage[])
     .filter((l) => l !== lang)
     .map((l) => `<atom:link rel="alternate" type="application/rss+xml" hreflang="${RSS_LANG_HREFLANG[l]}" href="${xmlEscape(feedUrl(origin, l))}" />`)
     .join('')
-  const xml = `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>${xmlEscape(settings.siteTitle || DEFAULT_SITE_TITLE)}</title><link>${xmlEscape(origin)}</link><atom:link href="${xmlEscape(selfHref)}" rel="self" type="application/rss+xml" />${alternates}<description>${xmlEscape(settings.siteDescription || DEFAULT_SITE_DESCRIPTION)}</description><language>${RSS_LANG_TAGS[lang]}</language><lastBuildDate>${now}</lastBuildDate>${items}</channel></rss>`
+  const xml = `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>${xmlEscape(siteTitle)}</title><link>${xmlEscape(feedOrigin)}</link><atom:link href="${xmlEscape(selfHref)}" rel="self" type="application/rss+xml" />${alternates}<description>${xmlEscape(siteDescription)}</description><language>${RSS_LANG_TAGS[lang]}</language><lastBuildDate>${now}</lastBuildDate>${items}</channel></rss>`
   return { xml, degraded: !dbOk }
 }
 
@@ -177,7 +182,7 @@ export async function handleRss(request: Request): Promise<Response> {
     return rssInfoHtmlResponse(getPublicOrigin(request))
   }
   const langParam = url.searchParams.get('lang')
-  const lang: PostLanguage = langParam && isPostLanguage(langParam) ? langParam : 'zh'
+  const lang: PostLanguage = langParam && isPostLanguage(langParam) ? langParam : localeFromHostname(url.hostname)
   const cached = rssCache.get(lang)
   if (cached) {
     // 新鲜 → 直接返回；过期或上次为降级源 → 返回旧源同时后台刷新（SWR）
@@ -205,32 +210,49 @@ async function buildSitemap(request: Request): Promise<{ xml: string; degraded: 
     .listPublishedPostsDetailed(10_000)
     .catch(() => ({ posts: [], dbOk: false }))
   const today = new Date().toISOString().slice(0, 10)
+  const localizedUrlTags = (
+    pathname: string,
+    changefreq: string,
+    priority: string,
+    lastmod?: string,
+  ): string[] =>
+    ALL_LANGS.map((lang) => {
+      const loc = `${localizedOrigin(origin, lang)}${pathname}`
+      return `<url><loc>${xmlEscape(loc)}</loc>${lastmod ? `<lastmod>${lastmod}</lastmod>` : ''}<changefreq>${changefreq}</changefreq><priority>${priority}</priority></url>`
+    })
 
   const staticEntries = [
-    `<url><loc>${xmlEscape(origin)}/</loc><changefreq>daily</changefreq><priority>1.0</priority><lastmod>${today}</lastmod></url>`,
-    `<url><loc>${xmlEscape(origin)}/archive</loc><changefreq>weekly</changefreq><priority>0.6</priority></url>`,
-    `<url><loc>${xmlEscape(origin)}/periodic-table</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>`,
+    ...localizedUrlTags('/', 'daily', '1.0', today),
+    ...localizedUrlTags('/archive', 'weekly', '0.6'),
+    ...localizedUrlTags('/periodic-table', 'monthly', '0.7'),
+    ...localizedUrlTags('/russian', 'monthly', '0.7'),
+    ...localizedUrlTags('/lessons', 'monthly', '0.7'),
+    ...localizedUrlTags('/reading', 'monthly', '0.5'),
+    ...localizedUrlTags('/series', 'weekly', '0.6'),
     // 化学命名法专题：首页 + 11 篇正文 + 交互实验室
-    `<url><loc>${xmlEscape(origin)}/chem-nomenclature</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>`,
-    ...LESSONS.filter((l) => l.book === 'chem-nom').map((l) => {
-      const loc = `${xmlEscape(origin)}/chem-nomenclature/${xmlEscape(l.id.replace(/^cn-/, ''))}`
-      return `<url><loc>${loc}</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>`
-    }),
-    `<url><loc>${xmlEscape(origin)}/chem-lab</loc><changefreq>monthly</changefreq><priority>0.5</priority></url>`,
+    ...localizedUrlTags('/chem-nomenclature', 'monthly', '0.7'),
+    ...LESSONS.filter((l) => l.book === 'chem-nom').flatMap((l) =>
+      localizedUrlTags(`/chem-nomenclature/${l.id.replace(/^cn-/, '')}`, 'monthly', '0.6'),
+    ),
+    ...localizedUrlTags('/chem-lab', 'monthly', '0.5'),
   ]
 
   const categories = new Set<string>()
-  const postEntries = posts.map((post) => {
+  const postEntries = posts.flatMap((post) => {
     for (const c of post.categories) categories.add(c)
     const lastmod = (post.updatedAt || `${post.date}T00:00:00.000Z`).slice(0, 10)
-    return `<url><loc>${xmlEscape(`${origin}/posts/${encodeURIComponent(post.slug)}`)}</loc><lastmod>${lastmod}</lastmod><changefreq>monthly</changefreq><priority>0.8</priority></url>`
+    return localizedUrlTags(
+      `/posts/${encodeURIComponent(post.slug)}`,
+      'monthly',
+      '0.8',
+      lastmod,
+    )
   })
 
   const categoryEntries = [...categories]
     .sort()
-    .map(
-      (c) =>
-        `<url><loc>${xmlEscape(`${origin}/category/${encodeURIComponent(c)}`)}</loc><changefreq>weekly</changefreq><priority>0.5</priority></url>`,
+    .flatMap((c) =>
+      localizedUrlTags(`/category/${encodeURIComponent(c)}`, 'weekly', '0.5'),
     )
 
   const body = `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${[...staticEntries, ...postEntries, ...categoryEntries].join('')}</urlset>`

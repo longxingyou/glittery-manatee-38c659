@@ -11,9 +11,9 @@ import { renderMarkdown, extractHeadingsFromHtml } from '@/lib/markdown'
 import { ensureMathForSource } from '@/lib/markdown-math'
 import { isBookmarked, recordRead, subscribeLocalReading, toggleBookmark } from '@/lib/local-reading'
 import { useMermaidLazy } from '@/lib/use-mermaid'
-import { getPublicOrigin } from '@/lib/server-env'
+import { canonicalFor, langFor } from '@/lib/seo'
 import { saveBlob } from '@/lib/export-doc'
-import { useT, useCatName } from '@/lib/i18n'
+import { tFor, useT, useCatName } from '@/lib/i18n'
 
 export const Route = createFileRoute('/posts/$slug')({
   // ?preview=1：管理员后台"预览"入口。绕开发布缓存直接读 DB 最新保存版本
@@ -66,12 +66,12 @@ export const Route = createFileRoute('/posts/$slug')({
     throw notFound()
   },
   component: RouteComponent,
-  head: ({ loaderData }) => {
+  head: ({ loaderData, matches }) => {
     if (!loaderData) return {}
     const { post } = loaderData
+    const lang = langFor(matches)
     // 规范 URL：跨账号代理下不能取 request.url（workers.dev 不可达）
-    const origin = getPublicOrigin()
-    const canonical = origin ? `${origin}/posts/${post.slug}` : `/posts/${post.slug}`
+    const canonical = canonicalFor(matches, `/posts/${post.slug}`)
     const published = /^\d{4}-\d{2}-\d{2}$/.test(post.date) ? `${post.date}T00:00:00Z` : undefined
     // 结构化数据：BlogPosting（作者/发布方用站点品牌 handle，真实标识不虚构）
     const brand = DEFAULT_SITE_TITLE.split(' · ')[0] || DEFAULT_SITE_TITLE
@@ -87,7 +87,7 @@ export const Route = createFileRoute('/posts/$slug')({
           }
         : {}),
       ...(post.categories.length ? { keywords: post.categories.join(', ') } : {}),
-      ...(origin
+      ...(canonical
         ? { url: canonical, mainEntityOfPage: canonical }
         : {}),
       author: { '@type': 'Person', name: brand },
@@ -95,7 +95,7 @@ export const Route = createFileRoute('/posts/$slug')({
     }
     return {
       meta: [
-        { title: `${post.title} · 笔记` },
+        { title: tFor(lang, 'meta.post.title', { title: post.title }) },
         { name: 'description', content: post.summary },
         { property: 'og:type', content: 'article' },
         { property: 'og:title', content: post.title },
@@ -109,7 +109,7 @@ export const Route = createFileRoute('/posts/$slug')({
             ]
           : []),
       ],
-      links: [{ rel: 'canonical', href: canonical }],
+      links: canonical ? [{ rel: 'canonical', href: canonical }] : [],
       scripts: [{ type: 'application/ld+json', children: JSON.stringify(articleLd) }],
     }
   },

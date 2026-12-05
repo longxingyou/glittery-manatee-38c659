@@ -2,6 +2,8 @@ import { Check, Languages } from 'lucide-react'
 import * as React from 'react'
 import { createPortal } from 'react-dom'
 import { LANGS, useI18n, type Lang } from '@/lib/i18n'
+import { localizedOrigin } from '@/lib/locale'
+import { getPublicOrigin } from '@/lib/server-env'
 
 /**
  * 语言切换器：地球图标按钮 + 下拉菜单（中 / EN / RU）。
@@ -17,7 +19,7 @@ export function LangSwitch({
   compact?: boolean
   className?: string
 }) {
-  const { lang, setLang } = useI18n()
+  const { lang, setLang, t } = useI18n()
   const [open, setOpen] = React.useState(false)
   const btnRef = React.useRef<HTMLButtonElement>(null)
   const menuRef = React.useRef<HTMLDivElement>(null)
@@ -54,6 +56,17 @@ export function LangSwitch({
   const pick = (code: Lang) => {
     setLang(code)
     setOpen(false)
+    if (typeof window === 'undefined' || code === lang) return
+    const path = window.location.pathname
+    // 后台没有语言子域：只切换本地语言，不导航；公开页切换后整页加载到对应语言子域。
+    if (path.startsWith('/admin') || path === '/mt-setup') return
+    const host = window.location.hostname
+    const isLocal = host === 'localhost' || host === '127.0.0.1'
+    const base = isLocal ? window.location.origin : (getPublicOrigin() || window.location.origin)
+    const targetOrigin = localizedOrigin(base, code)
+    if (isLocal) return
+    const target = `${targetOrigin}${path}${window.location.search}${window.location.hash}`
+    if (target !== window.location.href) window.location.assign(target)
   }
 
   const currentShort = LANGS.find((l) => l.code === lang)?.short ?? ''
@@ -67,8 +80,8 @@ export function LangSwitch({
         onClick={() => (open ? setOpen(false) : openMenu())}
         aria-haspopup="listbox"
         aria-expanded={open}
-        aria-label="Change language"
-        title="Language · 语言 · Язык"
+        aria-label={t('lang.change')}
+        title={t('lang.title')}
       >
         <Languages size={compact ? 16 : 17} />
         {!compact && <span className="lang-switch-short">{currentShort}</span>}
@@ -79,7 +92,7 @@ export function LangSwitch({
             ref={menuRef}
             className="lang-menu"
             role="listbox"
-            aria-label="选择语言 / Select language"
+            aria-label={t('lang.menu')}
             style={{ top: coords.top, right: coords.right }}
           >
             {LANGS.map((l) => (

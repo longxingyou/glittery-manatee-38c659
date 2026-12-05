@@ -35,6 +35,10 @@
   "routes": [
     { "pattern": "loong.me.uk", "custom_domain": true },
     { "pattern": "www.loong.me.uk", "custom_domain": true },
+    // 多语言子域：中文为默认域，英文 / 俄文各用一个 Custom Domain。
+    // SSR 与 HTML 缓存键都会带上 hostname，三套页面互不串缓存。
+    { "pattern": "en.loong.me.uk", "custom_domain": true },
+    { "pattern": "ru.loong.me.uk", "custom_domain": true },
   ],
   "observability": {
     "enabled": true,

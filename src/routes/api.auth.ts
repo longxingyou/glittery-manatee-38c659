@@ -22,18 +22,33 @@ const DB_DOWN_MESSAGE = '数据库暂时不可用，评论与登录等功能已�
 
 type AuthUser = { id: string; email: string; name: string }
 
-function json(data: unknown, init?: number | ResponseInit, cookie?: string): Response {
+function json(data: unknown, init?: number | ResponseInit, cookie?: string | string[]): Response {
   const headers = new Headers((typeof init === 'number' ? undefined : init?.headers) ?? undefined)
   headers.set('Content-Type', 'application/json; charset=utf-8')
   headers.set('Cache-Control', 'no-store')
-  if (cookie) headers.append('Set-Cookie', cookie)
+  for (const value of Array.isArray(cookie) ? cookie : cookie ? [cookie] : []) {
+    headers.append('Set-Cookie', value)
+  }
   return new Response(JSON.stringify(data), {
     status: typeof init === 'number' ? init : (init?.status ?? 200),
     headers,
   })
 }
 
-function authCookie(token: string, secure: boolean): string {
+/**
+ * 多语言子域共享登录态：仅在 loong.me.uk 及其子域写 Domain；
+ * 代理域 / workers.dev / 本地开发保持 host-only，避免把 cookie 泄露到别的域。
+ */
+function cookieDomainFor(request?: Request): string | undefined {
+  if (!request) return undefined
+  try {
+    const host = new URL(request.url).hostname.toLowerCase()
+    if (host === 'loong.me.uk' || host.endsWith('.loong.me.uk')) return '.loong.me.uk'
+  } catch { /* ignore */ }
+  return undefined
+}
+
+function authCookie(token: string, secure: boolean, domain?: string): string {
   const parts = [
     `${dbApi.AUTH_COOKIE_NAME}=${token}`,
     'Path=/',
@@ -41,12 +56,14 @@ function authCookie(token: string, secure: boolean): string {
     'SameSite=Lax',
     `Max-Age=${dbApi.AUTH_COOKIE_MAX_AGE}`,
   ]
+  if (domain) parts.push(`Domain=${domain}`)
   if (secure) parts.push('Secure')
   return parts.join('; ')
 }
 
-function clearAuthCookie(secure: boolean): string {
+function clearAuthCookie(secure: boolean, domain?: string): string {
   const parts = [`${dbApi.AUTH_COOKIE_NAME}=`, 'Path=/', 'HttpOnly', 'SameSite=Lax', 'Max-Age=0']
+  if (domain) parts.push(`Domain=${domain}`)
   if (secure) parts.push('Secure')
   return parts.join('; ')
 }
@@ -84,13 +101,29 @@ async function sendEmail(to: string, subject: string, link: string, lead: string
   }
 }
 
-async function issueCookieFor(userId: string, email: string, secure: boolean): Promise<string> {
+async function issueCookieFor(
+  userId: string,
+  email: string,
+  secure: boolean,
+  domain?: string,
+): Promise<string[]> {
   const token = await dbApi.issueAuthToken(userId, email)
-  return authCookie(token, secure)
+  const cookies = [authCookie(token, secure, domain)]
+  // 迁移兼容：清掉旧版本写在主机上的 host-only cookie，避免同名 cookie 并存。
+  if (domain) cookies.push(clearAuthCookie(secure))
+  return cookies
 }
 
-// 规范站点源统一走 server-env 的 getPublicOrigin（PUBLIC_ORIGIN 优先）
-const publicOrigin = (request: Request) => getPublicOrigin(request)
+// 规范站点源统一走 server-env 的 getPublicOrigin（PUBLIC_ORIGIN 优先）；
+// 但在 loong.me.uk 的英/俄子域上注册或重置时，邮件链接应留在当前语言站点。
+const publicOrigin = (request: Request) => {
+  try {
+    const host = new URL(request.url).hostname.toLowerCase()
+    if (host === 'loong.me.uk' || host === 'www.loong.me.uk') return 'https://loong.me.uk'
+    if (host === 'en.loong.me.uk' || host === 'ru.loong.me.uk') return `https://${host}`
+  } catch { /* ignore */ }
+  return getPublicOrigin(request)
+}
 
 /**
  * 带 Set-Cookie 的 302 跳转。
@@ -98,9 +131,11 @@ const publicOrigin = (request: Request) => getPublicOrigin(request)
  * immutable 的，workerd 会抛 "Can't modify immutable headers"。
  * 必须新建 Response 并显式给 Location。
  */
-function redirectWithCookie(path: string, origin: string, cookie?: string): Response {
+function redirectWithCookie(path: string, origin: string, cookie?: string | string[]): Response {
   const headers = new Headers({ Location: new URL(path, origin).toString() })
-  if (cookie) headers.append('Set-Cookie', cookie)
+  for (const value of Array.isArray(cookie) ? cookie : cookie ? [cookie] : []) {
+    headers.append('Set-Cookie', value)
+  }
   return new Response(null, { status: 302, headers })
 }
 
@@ -137,7 +172,7 @@ async function handleConfirm(request: Request): Promise<Response> {
       .where(eq(dbApi.schema.users.id, row.id))
     dbApi.invalidateUserCache(row.id)
     await dbApi.syncAuthFallbackIfAdmin(row.email)
-    const cookie = await issueCookieFor(row.id, row.email, secure)
+    const cookie = await issueCookieFor(row.id, row.email, secure, cookieDomainFor(request))
     return redirectWithCookie('/?notice=email-confirmed', origin, cookie)
   } catch (e) {
     const msg = e instanceof Error ? e.message : '确认失败'
@@ -204,7 +239,7 @@ const loginSchema = z.object({
   password: z.string().min(1).max(200),
 })
 
-async function handleLogin(body: unknown, secure: boolean): Promise<Response> {
+async function handleLogin(request: Request, body: unknown, secure: boolean): Promise<Response> {
   const parsed = loginSchema.safeParse(body)
   if (!parsed.success) return json({ error: '请输入邮箱与密码。' }, 400)
   const email = parsed.data.email.toLowerCase()
@@ -232,10 +267,10 @@ async function handleLogin(body: unknown, secure: boolean): Promise<Response> {
     const fb = await dbApi.verifyFallbackLogin(email, parsed.data.password)
     if (!fb) return json({ error: DB_DOWN_MESSAGE, code: 'DB_UNAVAILABLE' }, 503)
     if ('error' in fb) return json({ error: '邮箱或密码不正确。' }, 401)
-    let cookie: string
+    let cookie: string[]
     try {
       // D1 里必须同时有签名密钥镜像，否则无法签发会话（此时提示先恢复数据库再登录）
-      cookie = await issueCookieFor(fb.id, fb.email, secure)
+      cookie = await issueCookieFor(fb.id, fb.email, secure, cookieDomainFor(request))
     } catch {
       return json({ error: DB_DOWN_MESSAGE, code: 'DB_UNAVAILABLE' }, 503)
     }
@@ -249,7 +284,7 @@ async function handleLogin(body: unknown, secure: boolean): Promise<Response> {
   }
   // 管理员登录成功后刷新 D1 快照，保证紧急兜底时密码与密钥是最新的
   await dbApi.syncAuthFallbackIfAdmin(row.email)
-  const cookie = await issueCookieFor(row.id, row.email, secure)
+  const cookie = await issueCookieFor(row.id, row.email, secure, cookieDomainFor(request))
   return json({ user: { id: row.id, email: row.email, name: row.displayName || row.email.split('@')[0] } }, 200, cookie)
 }
 
@@ -282,7 +317,7 @@ async function handleForgot(request: Request, body: unknown): Promise<Response> 
 
 const resetSchema = z.object({ token: z.string().min(20).max(200), password: z.string().min(8).max(200) })
 
-async function handleReset(body: unknown, secure: boolean): Promise<Response> {
+async function handleReset(request: Request, body: unknown, secure: boolean): Promise<Response> {
   const parsed = resetSchema.safeParse(body)
   if (!parsed.success) return json({ error: '新密码至少需要 8 位。' }, 400)
   await dbApi.ensureSchema()
@@ -311,7 +346,7 @@ async function handleReset(body: unknown, secure: boolean): Promise<Response> {
     .where(eq(dbApi.schema.users.id, row.id))
   dbApi.invalidateUserCache(row.id)
   await dbApi.syncAuthFallbackIfAdmin(row.email)
-  const cookie = await issueCookieFor(row.id, row.email, secure)
+  const cookie = await issueCookieFor(row.id, row.email, secure, cookieDomainFor(request))
   return json({ user: { id: row.id, email: row.email, name: row.displayName || row.email.split('@')[0] } }, 200, cookie)
 }
 
@@ -339,15 +374,17 @@ async function handleUpdateProfile(body: unknown): Promise<Response> {
   return json({ user: { id: user.id, email: user.email, name: displayName } })
 }
 
-async function handleDeleteAccount(secure: boolean): Promise<Response> {
+async function handleDeleteAccount(request: Request, secure: boolean): Promise<Response> {
   const user = await dbApi.getCurrentUser()
   if (!user) return json({ error: '请先登录。', authRequired: true }, 401)
   await dbApi.anonymizeAccount()
-  return json({ ok: true }, { status: 200, headers: { 'Set-Cookie': clearAuthCookie(secure) } })
+  const domain = cookieDomainFor(request)
+  return json({ ok: true }, 200, domain ? [clearAuthCookie(secure, domain), clearAuthCookie(secure)] : clearAuthCookie(secure))
 }
 
-async function handleLogout(secure: boolean): Promise<Response> {
-  return json({ ok: true }, { status: 200, headers: { 'Set-Cookie': clearAuthCookie(secure) } })
+async function handleLogout(request: Request, secure: boolean): Promise<Response> {
+  const domain = cookieDomainFor(request)
+  return json({ ok: true }, 200, domain ? [clearAuthCookie(secure, domain), clearAuthCookie(secure)] : clearAuthCookie(secure))
 }
 
 async function handlePost(request: Request): Promise<Response> {
@@ -364,13 +401,13 @@ async function handlePost(request: Request): Promise<Response> {
       case 'register':
         return await handleRegister(request, body)
       case 'login':
-        return await handleLogin(body, secure)
+        return await handleLogin(request, body, secure)
       case 'logout':
-        return await handleLogout(secure)
+        return await handleLogout(request, secure)
       case 'forgot':
         return await handleForgot(request, body)
       case 'reset':
-        return await handleReset(body, secure)
+        return await handleReset(request, body, secure)
       case 'changePassword':
         return await handleChangePassword(body)
       case 'resendConfirmation':
@@ -379,7 +416,7 @@ async function handlePost(request: Request): Promise<Response> {
       case 'updateProfile':
         return await handleUpdateProfile(body)
       case 'deleteAccount':
-        return await handleDeleteAccount(secure)
+        return await handleDeleteAccount(request, secure)
       default:
         return json({ error: `未知操作：${String(action)}` }, 400)
     }

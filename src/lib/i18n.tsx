@@ -76,6 +76,14 @@ function translate(lang: Lang, key: string, params?: Record<string, string | num
   return value
 }
 
+/**
+ * 非组件环境（路由 head、sitemap）使用的翻译函数。
+ * 词典在模块加载时已注册，SSR 期间可直接按语言取词。
+ */
+export function tFor(lang: Lang, key: string, params?: Record<string, string | number>): string {
+  return translate(lang, key, params)
+}
+
 // ──────────────────────────────────────────────
 // Context
 // ──────────────────────────────────────────────
@@ -95,12 +103,29 @@ function readStoredLang(): Lang {
   return 'zh'
 }
 
-export function I18nProvider({ children }: { children: React.ReactNode }) {
-  const [lang, setLangState] = React.useState<Lang>('zh')
+export function I18nProvider({
+  children,
+  initialLang = 'zh',
+}: {
+  children: React.ReactNode
+  /** SSR 由 URL 语言前缀决定；客户端水合沿用同一值，避免首屏文本闪动。 */
+  initialLang?: Lang
+}) {
+  const [lang, setLangState] = React.useState<Lang>(initialLang)
 
-  // 水合后读取持久化语言（SSR 固定 zh，避免 hydration 文本不匹配）
+  // 跨语言软导航（理论上不会发生，语言切换走整页加载）时同步一次。
   React.useEffect(() => {
-    setLangState(readStoredLang())
+    setLangState(initialLang)
+  }, [initialLang])
+
+  // 公开页以 URL 为准；后台没有语言前缀，沿用上次选择。
+  React.useEffect(() => {
+    const path = typeof window !== 'undefined' ? window.location.pathname : ''
+    const localePrefixed =
+      path === '/en' || path.startsWith('/en/') || path === '/ru' || path.startsWith('/ru/')
+    if (!localePrefixed && (path.startsWith('/admin') || path === '/mt-setup')) {
+      setLangState(readStoredLang())
+    }
     const onStorage = (e: StorageEvent) => {
       if (e.key === STORAGE_KEY) setLangState(readStoredLang())
     }

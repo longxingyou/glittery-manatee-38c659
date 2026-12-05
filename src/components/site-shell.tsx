@@ -187,9 +187,9 @@ export function SiteShell({ children, categories }: { children: React.ReactNode;
         </button>
         <div className="window-actions">
           {adminBadge && (
-            <Link to="/admin" className="admin-chip icon-button" title={t('shell.admin')} style={{ color: 'var(--accent)' }}>
+            <a href="/admin" className="admin-chip icon-button" title={t('shell.admin')} style={{ color: 'var(--accent)' }}>
               <ShieldCheck size={16} />
-            </Link>
+            </a>
           )}
           {/* 手机端：用户中心齿轮（含未读警告红点），桌面端入口在 activitybar */}
           <button
@@ -213,9 +213,9 @@ export function SiteShell({ children, categories }: { children: React.ReactNode;
         <a className="activity" href="/rss.xml" aria-label="RSS" title={t('shell.activity.rss')} target="_blank" rel="noreferrer"><Rss size={21} /></a>
         <a className="activity" href="https://github.com" rel="noreferrer" aria-label="GitHub" title="GitHub"><Github size={21} /></a>
         {adminBadge && (
-          <Link to="/admin" className="activity" aria-label={t('shell.admin')} title={t('shell.admin')} style={{ color: 'var(--accent)' }}>
+          <a href="/admin" className="activity" aria-label={t('shell.admin')} title={t('shell.admin')} style={{ color: 'var(--accent)' }}>
             <ShieldCheck size={21} />
-          </Link>
+          </a>
         )}
         <div className="activity-spacer" />
         <button className="activity" aria-label={t('shell.activity.account')} title={t('shell.activity.account.title')} onClick={() => window.dispatchEvent(new Event('open-auth'))}><UserRound size={21} /></button>
@@ -237,9 +237,9 @@ export function SiteShell({ children, categories }: { children: React.ReactNode;
         <Link to="/chem-nomenclature" preload="intent" className={`tree-item${activeChem ? ' selected' : ''}`} onClick={() => setSidebarOpen(false)}><FlaskConical size={15} /><span>{t('shell.chem.file')}</span></Link>
         <Link to="/lessons" className={`tree-item${activeLessons ? ' selected' : ''}`} onClick={() => setSidebarOpen(false)}><GraduationCap size={15} /><span>{t('shell.lessons.file')}</span></Link>
         {adminBadge && (
-          <Link to="/admin" className={`tree-item${activeAdmin ? ' selected' : ''}`} onClick={() => setSidebarOpen(false)} style={{ color: 'var(--accent)' }}>
+          <a href="/admin" className={`tree-item${activeAdmin ? ' selected' : ''}`} onClick={() => setSidebarOpen(false)} style={{ color: 'var(--accent)' }}>
             <ShieldCheck size={15} /><span>{t('shell.admin.file')}</span>
-          </Link>
+          </a>
         )}
         <button
           type="button"

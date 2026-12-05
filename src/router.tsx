@@ -4,14 +4,15 @@ import React from 'react'
 
 // Import the generated route tree
 import { routeTree } from './routeTree.gen'
-import { useT } from './lib/i18n'
+import { tFor, useT } from './lib/i18n'
 import { ensureMathForSource, loadMarkdownMath } from './lib/markdown-math'
-import { getPublicOrigin } from './lib/server-env'
+import { canonicalFor, langFor, pageHead } from './lib/seo'
 import { bookOfLesson, findLesson, loadLessonSource } from './lib/lessons'
 import { dashboardFn } from './components/ui/card'
 import { PeriodicTableSkeleton } from './components/periodic-table-skeleton'
 import { ChemNomenclatureIndex } from './components/chem-nomenclature-index'
 import { ChemLab } from './components/chem-lab'
+import { ToolLinks } from './components/tool-links'
 
 // 直达 /periodic-table 时立刻开始下载表格 chunk（与框架水合并行），
 // 只在该路径生效，其它页面不会为它多付一个请求。
@@ -207,11 +208,15 @@ export const getRouter = async () => {
   const russianRoute = createRoute({
     path: '/russian',
     getParentRoute: () => root,
+    head: ({ matches }) => pageHead(matches, '/russian', 'meta.russian.title', 'meta.russian.desc'),
     component: function RussianPage() {
       return (
-        <React.Suspense fallback={<AdminLoading />}>
-          <RussianToolkit />
-        </React.Suspense>
+        <>
+          <React.Suspense fallback={<AdminLoading />}>
+            <RussianToolkit />
+          </React.Suspense>
+          <ToolLinks current="russian" />
+        </>
       )
     },
   })
@@ -220,6 +225,7 @@ export const getRouter = async () => {
   const periodicTableRoute = createRoute({
     path: '/periodic-table',
     getParentRoute: () => root,
+    head: ({ matches }) => pageHead(matches, '/periodic-table', 'meta.periodic.title', 'meta.periodic.desc'),
     // ?el=Fe / ?el=26 —— 元素深链：SSR 首帧直接选中，刷新与分享都保留
     validateSearch: (search: Record<string, unknown>): { el?: string } => ({
       el: typeof search.el === 'string' ? search.el : undefined,
@@ -232,6 +238,7 @@ export const getRouter = async () => {
           <React.Suspense fallback={<PeriodicTableSkeleton />}>
             <PeriodicTable />
           </React.Suspense>
+          <ToolLinks current="periodic" />
         </div>
       )
     },
@@ -242,14 +249,18 @@ export const getRouter = async () => {
   const lessonsRoute = createRoute({
     path: '/lessons',
     getParentRoute: () => root,
+    head: ({ matches }) => pageHead(matches, '/lessons', 'meta.lessons.title', 'meta.lessons.desc'),
     validateSearch: (search: Record<string, unknown>): { book?: string } => ({
       book: typeof search.book === 'string' ? search.book : undefined,
     }),
     component: function LessonsIndexPage() {
       return (
-        <React.Suspense fallback={<AdminLoading />}>
-          <LessonsIndex />
-        </React.Suspense>
+        <>
+          <React.Suspense fallback={<AdminLoading />}>
+            <LessonsIndex />
+          </React.Suspense>
+          <ToolLinks current="lessons" />
+        </>
       )
     },
   })
@@ -270,20 +281,22 @@ export const getRouter = async () => {
       await ensureMathForSource(source ?? '')
       return { les, source }
     },
-    head: ({ loaderData }) => {
+    head: ({ loaderData, matches }) => {
       if (!loaderData) return {}
       const { les } = loaderData
       const book = bookOfLesson(les)
-      // 规范 URL：跨账号代理下不能取 request.url（workers.dev 不可达）
-      const origin = getPublicOrigin()
-      const canonical = origin ? `${origin}/lessons/${les.id}` : `/lessons/${les.id}`
-      const title = `${les.title}${book && !book.reserved ? ` ${book.title}` : ''} · 课程精讲`
+      const lang = langFor(matches)
+      const canonical = canonicalFor(matches, `/lessons/${les.id}`)
+      const title = `${les.title}${book && !book.reserved ? ` ${book.title}` : ''} · ${tFor(lang, 'meta.lesson.suffix')}`
       return {
         meta: [
           { title },
           { name: 'description', content: les.hint },
           { property: 'og:title', content: title },
+          { property: 'og:description', content: les.hint },
           { property: 'og:url', content: canonical },
+          { name: 'twitter:title', content: title },
+          { name: 'twitter:description', content: les.hint },
         ],
         links: [{ rel: 'canonical', href: canonical }],
       }
@@ -306,26 +319,12 @@ export const getRouter = async () => {
   const chemIndexRoute = createRoute({
     path: '/chem-nomenclature',
     getParentRoute: () => root,
-    head: () => {
-      const origin = getPublicOrigin()
-      const title = '化学命名法完全指南 · IUPAC / CCS / ИЮПАК'
-      return {
-        meta: [
-          { title },
-          {
-            name: 'description',
-            content: '以 IUPAC 无机 / 有机 / 高分子命名为主线，横向对照中国化学会 2017 规范与俄罗斯俄语体系，附三语速查与交互实验室。',
-          },
-          { property: 'og:title', content: title },
-          ...(origin ? [{ property: 'og:url', content: `${origin}/chem-nomenclature` }] : []),
-        ],
-        links: origin ? [{ rel: 'canonical', href: `${origin}/chem-nomenclature` }] : [],
-      }
-    },
+    head: ({ matches }) => pageHead(matches, '/chem-nomenclature', 'meta.chem.title', 'meta.chem.desc'),
     component: function ChemIndexPage() {
       return (
         <div style={{ maxWidth: 1180, margin: '0 auto', padding: '28px 16px 56px' }}>
           <ChemNomenclatureIndex />
+          <ToolLinks current="chem" />
         </div>
       )
     },
@@ -345,17 +344,20 @@ export const getRouter = async () => {
       await ensureMathForSource(source ?? '')
       return { les, source }
     },
-    head: ({ loaderData, params }) => {
+    head: ({ loaderData, params, matches }) => {
       if (!loaderData) return {}
-      const origin = getPublicOrigin()
-      const canonical = origin ? `${origin}/chem-nomenclature/${params.slug}` : `/chem-nomenclature/${params.slug}`
-      const title = `${loaderData.les.title} · 化学命名法完全指南`
+      const lang = langFor(matches)
+      const canonical = canonicalFor(matches, `/chem-nomenclature/${params.slug}`)
+      const title = `${loaderData.les.title} · ${tFor(lang, 'meta.chem.suffix')}`
       return {
         meta: [
           { title },
           { name: 'description', content: loaderData.les.hint },
           { property: 'og:title', content: title },
+          { property: 'og:description', content: loaderData.les.hint },
           { property: 'og:url', content: canonical },
+          { name: 'twitter:title', content: title },
+          { name: 'twitter:description', content: loaderData.les.hint },
         ],
         links: [{ rel: 'canonical', href: canonical }],
       }
@@ -374,7 +376,7 @@ export const getRouter = async () => {
   const chemLabRoute = createRoute({
     path: '/chem-lab',
     getParentRoute: () => root,
-    head: () => ({ meta: [{ title: '化学命名法交互实验室' }] }),
+    head: ({ matches }) => pageHead(matches, '/chem-lab', 'meta.chemlab.title', 'meta.chemlab.desc'),
     component: function ChemLabPage() {
       return <ChemLab />
     },

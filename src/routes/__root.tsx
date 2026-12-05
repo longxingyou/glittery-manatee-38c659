@@ -7,8 +7,10 @@ import { PickupPreviewHost } from '@/components/pickup-preview'
 import 'katex/dist/katex.min.css'
 import '../styles.css'
 import { DEFAULT_SITE_DESCRIPTION, DEFAULT_SITE_TITLE, type CategoryLabel } from '@/lib/utils'
-import { getPublicOrigin } from '@/lib/server-env'
+import { getPublicOrigin, getWorkerOrigin } from '@/lib/server-env'
 import { I18nProvider, setCategoryLabels, useT } from '@/lib/i18n'
+import { HTML_LANG, OG_LOCALE, absoluteLocalizedUrl, alternateLinks, localeFromHostname, normalizeLang } from '@/lib/locale'
+import { localizedSiteDescription, localizedSiteTitle } from '@/lib/seo'
 import { initFontPrefs } from '@/lib/font-prefs'
 
 // 7:00–19:00 视为白天；显式 dark/light 优先，auto 按本地时间，未选择时跟随系统
@@ -220,24 +222,42 @@ const clientBootstrapPatch = `(function(){try{
 }catch(e){}})()`
 
 export const Route = createRootRoute({
-  head: ({ loaderData }) => {
-    const siteTitle = loaderData?.settings?.siteTitle || DEFAULT_SITE_TITLE
-    const siteDescription = loaderData?.settings?.siteDescription || DEFAULT_SITE_DESCRIPTION
+  head: ({ loaderData, matches }) => {
+    const lang = normalizeLang(loaderData?.lang)
+    const siteTitle = localizedSiteTitle(lang, loaderData?.settings?.siteTitle)
+    const siteDescription = localizedSiteDescription(lang, loaderData?.settings?.siteDescription)
     const origin = getPublicOrigin()
+    // 当前叶路由的规范路径（已去掉 /en、/ru 前缀）；用于中文/英文/俄文 hreflang。
+    const leaf = matches[matches.length - 1]
+    const path = leaf?.pathname || '/'
+    const noAlternates =
+      path === '/admin' ||
+      path.startsWith('/admin/') ||
+      path === '/mt-setup' ||
+      path.startsWith('/preview/') ||
+      path.startsWith('/play/') ||
+      path.startsWith('/egg/') ||
+      path.startsWith('/api/') ||
+      path.startsWith('/export/')
+    const alternates = !noAlternates && origin ? alternateLinks(origin, path) : []
+    const homeCanonical =
+      path === '/' && origin
+        ? [{ rel: 'canonical', href: absoluteLocalizedUrl(origin, lang, '/') }]
+        : []
     // 结构化数据：WebSite（全站唯一，供搜索结果使用站点名）
     const websiteLd = {
       '@context': 'https://schema.org',
       '@type': 'WebSite',
       name: siteTitle,
       description: siteDescription,
-      ...(origin ? { url: origin } : {}),
+      ...(origin ? { url: absoluteLocalizedUrl(origin, lang, '/') } : {}),
     }
     return {
       meta: [
         { charSet: 'utf-8' },
         { name: 'viewport', content: 'width=device-width, initial-scale=1, viewport-fit=cover' },
-        { title: DEFAULT_SITE_TITLE },
-        { name: 'description', content: DEFAULT_SITE_DESCRIPTION },
+        { title: siteTitle },
+        { name: 'description', content: siteDescription },
         // viewport-fit=cover 配合安全区 CSS
         { name: 'mobile-web-app-capable', content: 'yes' },
         { name: 'apple-mobile-web-app-capable', content: 'yes' },
@@ -245,10 +265,16 @@ export const Route = createRootRoute({
         // Open Graph / Twitter Card：默认站点级标签；文章路由以同 property/name
         // 覆盖标题与描述（TanStack 按 name ?? property 去重，子路由优先）
         { property: 'og:type', content: 'website' },
-        { property: 'og:site_name', content: DEFAULT_SITE_TITLE },
-        { property: 'og:title', content: DEFAULT_SITE_TITLE },
-        { property: 'og:description', content: DEFAULT_SITE_DESCRIPTION },
-        { property: 'og:locale', content: 'zh_CN' },
+        { property: 'og:site_name', content: siteTitle },
+        { property: 'og:title', content: siteTitle },
+        { property: 'og:description', content: siteDescription },
+        { property: 'og:locale', content: OG_LOCALE[lang] },
+        ...(lang !== 'zh' ? [{ property: 'og:locale:alternate', content: OG_LOCALE.zh }] : []),
+        ...(lang !== 'en' ? [{ property: 'og:locale:alternate', content: OG_LOCALE.en }] : []),
+        ...(lang !== 'ru' ? [{ property: 'og:locale:alternate', content: OG_LOCALE.ru }] : []),
+        ...(path === '/' && origin
+          ? [{ property: 'og:url', content: absoluteLocalizedUrl(origin, lang, '/') }]
+          : []),
         // 品牌默认分享图（1200x630）；文章路由不覆盖 og:image 时自动继承
         ...(origin
           ? [
@@ -256,16 +282,16 @@ export const Route = createRootRoute({
               { property: 'og:image:width', content: '1200' },
               { property: 'og:image:height', content: '630' },
               { property: 'og:image:type', content: 'image/png' },
-              { property: 'og:image:alt', content: DEFAULT_SITE_TITLE },
+              { property: 'og:image:alt', content: siteTitle },
             ]
           : []),
         { name: 'twitter:card', content: 'summary_large_image' },
-        { name: 'twitter:title', content: DEFAULT_SITE_TITLE },
-        { name: 'twitter:description', content: DEFAULT_SITE_DESCRIPTION },
+        { name: 'twitter:title', content: siteTitle },
+        { name: 'twitter:description', content: siteDescription },
         ...(origin
           ? [
               { name: 'twitter:image', content: `${origin}/og-default.png` },
-              { name: 'twitter:image:alt', content: DEFAULT_SITE_TITLE },
+              { name: 'twitter:image:alt', content: siteTitle },
             ]
           : []),
       ],
@@ -277,9 +303,11 @@ export const Route = createRootRoute({
         { rel: 'manifest', href: '/site.webmanifest' },
         // iOS 不读 manifest icons，主屏幕图标需单独声明
         { rel: 'apple-touch-icon', href: '/icon-192.png' },
-        { rel: 'alternate', type: 'application/rss+xml', title: `${DEFAULT_SITE_TITLE} · RSS · 中文`, href: '/rss.xml' },
-        { rel: 'alternate', type: 'application/rss+xml', title: `${DEFAULT_SITE_TITLE} · RSS · English`, href: '/rss.xml?lang=en' },
-        { rel: 'alternate', type: 'application/rss+xml', title: `${DEFAULT_SITE_TITLE} · RSS · Русский`, href: '/rss.xml?lang=ru' },
+        { rel: 'alternate', type: 'application/rss+xml', title: `${siteTitle} · RSS · 中文`, href: '/rss.xml' },
+        { rel: 'alternate', type: 'application/rss+xml', title: `${siteTitle} · RSS · English`, href: '/rss.xml?lang=en' },
+        { rel: 'alternate', type: 'application/rss+xml', title: `${siteTitle} · RSS · Русский`, href: '/rss.xml?lang=ru' },
+        ...homeCanonical,
+        ...alternates,
       ],
       scripts: [{ type: 'application/ld+json', children: JSON.stringify(websiteLd) }],
     }
@@ -309,7 +337,17 @@ export const Route = createRootRoute({
           publicServerFns.settingsFn().catch(() => ({ public: { siteTitle: DEFAULT_SITE_TITLE, siteDescription: DEFAULT_SITE_DESCRIPTION, customCss: '' }, isAdmin: false as const, adminStatus: null, dbDegraded: true })),
           publicServerFns.allCategoriesFn().catch(() => staticLabels),
         ])
+    // head 生成分类文案时也需要译名表，不能等到组件渲染才注入。
+    setCategoryLabels(categoriesResult)
+    // SSR 读请求主机名；客户端读地址栏。en./ru. 子域即对应语言。
+    const requestHost =
+      typeof window !== 'undefined'
+        ? window.location.hostname
+        : (() => {
+            try { return new URL(getWorkerOrigin()).hostname } catch { return '' }
+          })()
     return {
+      lang: localeFromHostname(requestHost),
       settings: settingsResult.public,
       isAdmin: settingsResult.isAdmin,
       // SSR 已知的管理员状态：admin 端组件可跳过客户端二次鉴权往返（省 1-3s 冷启动）
@@ -556,8 +594,18 @@ function ErrorPage({ error }: { error: Error }) {
 }
 
 function RootDocument({ children }: { children: React.ReactNode }) {
+  const loaderLang = useRouterState({
+    select: (s) => (s.matches[0]?.loaderData as { lang?: unknown } | undefined)?.lang,
+  })
+  const fallbackLang =
+    typeof window !== 'undefined'
+      ? localeFromHostname(window.location.hostname)
+      : localeFromHostname((() => {
+          try { return new URL(getWorkerOrigin()).hostname } catch { return '' }
+        })())
+  const lang = normalizeLang(loaderLang ?? fallbackLang)
   return (
-    <html lang="zh-CN" suppressHydrationWarning>
+    <html lang={HTML_LANG[lang]} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
         <script dangerouslySetInnerHTML={{ __html: fontScript }} />
@@ -568,7 +616,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
         <HeadContent />
       </head>
       <body>
-        <I18nProvider>{children}</I18nProvider>
+        <I18nProvider initialLang={lang}>{children}</I18nProvider>
         <Scripts />
       </body>
     </html>

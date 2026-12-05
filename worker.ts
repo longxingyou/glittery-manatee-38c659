@@ -10,6 +10,7 @@ import startHandler from '@tanstack/react-start/server-entry'
 // 只被 Worker 入口引用，因此不会进入客户端构建（客户端走 markdown-math.ts 动态加载）。
 import './src/lib/markdown-math.server'
 import { setWorkerCtx, setWorkerEnv, setWorkerRequest, getEnv, type ServerEnv } from './src/lib/server-env'
+import { localeFromHostname } from './src/lib/locale'
 import { TtlCache, safeKvGet, safeKvPut, edgeCacheGet, edgeCacheSet } from './src/lib/cache'
 
 // Assets 绑定（Cloudflare Workers 静态资源服务接口）
@@ -148,19 +149,19 @@ function isAdminPagePath(pathname: string): boolean {
   return pathname.startsWith('/admin') || pathname === '/mt-setup'
 }
 
-function withSecurityHeaders(response: Response, request: Request): Response {
+function withSecurityHeaders(response: Response, request: Request, routePath: string): Response {
   const headers = new Headers(response.headers)
   const url = new URL(request.url)
-  const isEgg = url.pathname.startsWith('/egg/')
+  const isEgg = routePath.startsWith('/egg/')
   // 后台学习中心的 CET 工具通过 /api/study?file=... 内嵌：允许同源 iframe，
   // 其余安全头保持默认；工具是本地静态 HTML，内联脚本/样式即可运行。
-  const isStudyFrame = url.pathname === '/api/study' && (url.searchParams.get('file') || '').includes('/tools/')
+  const isStudyFrame = routePath === '/api/study' && (url.searchParams.get('file') || '').includes('/tools/')
   for (const [name, value] of Object.entries(buildSecurityHeaders(isEgg))) {
     headers.set(name, value)
   }
   // 第一方小游戏页（/play/*）由小游戏中心以同源 iframe 内嵌：
   // 需把默认的「拒绝一切嵌入」放宽到同源。第三方站点仍无法嵌入本站。
-  if (url.pathname.startsWith('/play/')) {
+  if (routePath.startsWith('/play/')) {
     headers.set('X-Frame-Options', 'SAMEORIGIN')
     const csp = headers.get('Content-Security-Policy')
     if (csp) headers.set('Content-Security-Policy', csp.replace(/frame-ancestors 'none'/, "frame-ancestors 'self'"))
@@ -171,11 +172,11 @@ function withSecurityHeaders(response: Response, request: Request): Response {
     headers.set('X-Robots-Tag', 'noindex, nofollow')
   }
   // 后台（含访客门禁卡）不允许搜索引擎收录
-  if (isAdminPagePath(url.pathname)) {
+  if (isAdminPagePath(routePath)) {
     headers.set('X-Robots-Tag', 'noindex, nofollow')
   }
   // 带内容哈希的静态资源（/assets/xxx-[hash].css|js）可长期缓存
-  if (url.pathname.startsWith('/assets/')) {
+  if (routePath.startsWith('/assets/')) {
     headers.set('Cache-Control', 'public, max-age=31536000, immutable')
   }
 
@@ -191,14 +192,14 @@ function withSecurityHeaders(response: Response, request: Request): Response {
   // 但 DB 降级（仅静态文章）的响应绝不能 s-maxage：否则所有访客 10 分钟内都看不到
   // DB 文章。降级响应只给浏览器短缓存 + stale-while-revalidate，客户端补拉会修正。
   const isHtml = (response.headers.get('content-type') || '').includes('text/html')
-  const isAdmin = isAdminPagePath(url.pathname)
+  const isAdmin = isAdminPagePath(routePath)
   // 周期表元素深链（?el=Fe）会改变 SSR 输出。若沿用按 pathname 建键的共享缓存，
   // ?el=Fe 的 HTML 会被发给 ?el=Cu，客户端按 URL 选中 Cu 时触发 React 水合不一致。
   // 这类响应不进任何共享缓存（含浏览器），每次按 URL 重新 SSR。
-  const isElementDeepLink = url.pathname === '/periodic-table' && url.searchParams.has('el')
+  const isElementDeepLink = routePath === '/periodic-table' && url.searchParams.has('el')
   // /preview/* 的 SSR 内容随登录态/密码令牌变化（门禁 vs 含签名 URL 的预览数据），
   // 既不能进浏览器共享缓存也不能进边缘缓存：一律 private no-store。
-  const isPreviewPage = url.pathname.startsWith('/preview/')
+  const isPreviewPage = routePath.startsWith('/preview/')
   const isOk = response.status >= 200 && response.status < 300
   const dbDegraded = response.headers.get('X-DB-Degraded') === '1'
   if (isStudyFrame) {
@@ -338,6 +339,9 @@ export default {
       setWorkerCtx(ctx)
       setWorkerRequest(request)
       const url = new URL(request.url)
+      const routePath = url.pathname
+      // 构建期快照只有中文版本；en/ru 子域必须跳过快照直出，走 SSR + 边缘缓存。
+      const isDefaultLocaleHost = localeFromHostname(url.hostname) === 'zh'
 
     // HTTP → HTTPS 自动重定向（本地 dev / wrangler 走 http 代理，豁免 localhost）
     if (url.protocol === 'http:' && !url.hostname.endsWith('localhost') && url.hostname !== '127.0.0.1') {
@@ -345,7 +349,7 @@ export default {
       return Response.redirect(url.toString(), 301)
     }
 
-    if (SCANNER_PROBE_PATHS.has(url.pathname)) {
+    if (SCANNER_PROBE_PATHS.has(routePath)) {
       return new Response('Not Found', {
         status: 404,
         headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=86400' },
@@ -472,18 +476,20 @@ export default {
       // ?preview=1 是管理员实时预览，绝不能被部署时点快照顶替。
       // /egg/ 是彩蛋原始 HTML 出口（handler 自带缓存策略），不走资产直出。
       // ?el= 元素深链的 SSR 内容随参数变化，快照直出会丢掉选中态，必须走 SSR。
-      const isElDeepLinkAsset = url.pathname === '/periodic-table' && url.searchParams.has('el')
+      const isElDeepLinkAsset = routePath === '/periodic-table' && url.searchParams.has('el')
       // /play/ 是第一方小游戏页：响应头需放宽到 frame-ancestors 'self'（供小游戏中心内嵌），
       // 且不能走快照直出/HTML 三级缓存，否则会拿到默认的 DENY 头而被浏览器拦掉。
-      const isPlayPage = url.pathname.startsWith('/play/')
-      if (env.ASSETS && request.method === 'GET' && !isAdminPagePath(url.pathname) && !url.pathname.startsWith('/egg/') && !url.pathname.startsWith('/preview/') && !isPlayPage && url.searchParams.get('preview') !== '1' && !isElDeepLinkAsset) {
+      const isPlayPage = routePath.startsWith('/play/')
+      if (isDefaultLocaleHost && env.ASSETS && request.method === 'GET' && !isAdminPagePath(routePath) && !routePath.startsWith('/egg/') && !routePath.startsWith('/preview/') && !isPlayPage && url.searchParams.get('preview') !== '1' && !isElDeepLinkAsset) {
         try {
           // ASSETS 绑定对干净 URL（/periodic-table → periodic-table.html）的支持不一致：
           // 部分版本只认精确路径，导致快照文件虽已上传却返回 404、落回 SSR。
           // 这里依次尝试原路径与 .html 后缀，命中任一即直出快照（零 SSR / 零 Neon）。
           const tryPaths = [url.pathname]
-          if (!/\.[a-z0-9]+$/i.test(url.pathname)) {
-            tryPaths.push(url.pathname.replace(/\/?$/, '.html'))
+          if (url.pathname.endsWith('/')) {
+            tryPaths.push(`${url.pathname}index.html`)
+          } else if (!/\.[a-z0-9]+$/i.test(url.pathname)) {
+            tryPaths.push(`${url.pathname}.html`, `${url.pathname}/index.html`)
           }
           for (const tryPath of tryPaths) {
             const asReq = new Request(new URL(tryPath, request.url).toString(), request)
@@ -513,12 +519,12 @@ export default {
       // /rss.xml 与 /sitemap.xml 的内容取决于查询参数（?raw=1 / ?lang=），且可能是 XML。
       // 若按 pathname 进入 HTML 三级缓存，浏览器点「中文」(?raw=1) 会命中缓存的说明页，
       // 表现为「点了没反应 / 又回到说明页 / 加载很慢」——必须整体绕过 HTML 缓存。
-      const isFeedOrSitemap = url.pathname === '/rss.xml' || url.pathname === '/sitemap.xml'
+      const isFeedOrSitemap = routePath === '/rss.xml' || routePath === '/sitemap.xml'
       const cacheableHtml =
-        acceptsHtml && !isFeedOrSitemap && !isElDeepLinkAsset && !isPlayPage && !isAdminPagePath(url.pathname) && !url.pathname.startsWith('/api/') && !url.pathname.startsWith('/egg/') && !url.pathname.startsWith('/preview/')
+        acceptsHtml && !isFeedOrSitemap && !isElDeepLinkAsset && !isPlayPage && !isAdminPagePath(routePath) && !routePath.startsWith('/api/') && !routePath.startsWith('/egg/') && !routePath.startsWith('/preview/')
       const kv = env.SG_CACHE
       // 缓存键含构建版本：新构建读不到旧外壳（见 HTML_CACHE_VERSION 注释）
-      const htmlCacheKey = `html:${HTML_CACHE_VERSION}:${url.pathname}`
+      const htmlCacheKey = `html:${HTML_CACHE_VERSION}:${url.hostname}:${url.pathname}`
       // 边缘缓存键同样带版本。用查询参数而不是路径 —— 路径参与 CF 缓存键匹配，
       // 且 ?__v= 不影响 ASSETS/SSR 的行为（worker 只按 pathname 路由）。
       // 之前的边缘键是 origin+pathname，与 KV 键一样会被旧版本污染。
@@ -556,11 +562,12 @@ export default {
       // 仅作用于非管理页面 + 有快照的路径（周期表、首页、归档、分类页）。
       const SSR_TIMEOUT_MS = 8000
       const canFallbackToAsset =
+        isDefaultLocaleHost &&
         env.ASSETS &&
         request.method === 'GET' &&
-        !isAdminPagePath(url.pathname) &&
-        !url.pathname.startsWith('/egg/') &&
-        !url.pathname.startsWith('/preview/') &&
+        !isAdminPagePath(routePath) &&
+        !routePath.startsWith('/egg/') &&
+        !routePath.startsWith('/preview/') &&
         !isPlayPage &&
         url.searchParams.get('preview') !== '1' &&
         !isElDeepLinkAsset
@@ -597,12 +604,12 @@ export default {
       } else {
         response = await startHandler.fetch(request)
       }
-      const transformed = withSecurityHeaders(response, request)
+      const transformed = withSecurityHeaders(response, request, routePath)
       const ssrMs = Date.now() - ssrStartedAt
 
       // ── HTML 缓存写入 ──
       const isHtml = (transformed.headers.get('content-type') || '').includes('text/html')
-      const isAdmin = isAdminPagePath(url.pathname)
+      const isAdmin = isAdminPagePath(routePath)
       const isOk = transformed.status >= 200 && transformed.status < 300
       const dbDegraded = transformed.headers.get('X-DB-Degraded') === '1'
       const isPreviewHtml = isPreviewRequest && isHtml && isOk && transformed.headers.get('X-Preview') === '1'

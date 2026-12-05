@@ -98,10 +98,11 @@ async function snapshotPage(pathname, outFile) {
   }
 }
 
-/** 从 HTML 中发现 /category/ 链接（去重 + 解码，上限 30 个） */
-function discoverCategoryLinks(html) {
+/** 从 HTML 中发现 /category/ 链接（去重 + 解码，上限 30 个；支持 /en、/ru 前缀） */
+function discoverCategoryLinks(html, prefix = '') {
   const found = new Set()
-  for (const m of html.matchAll(/href="\/category\/([^"]+)"/g)) {
+  const re = new RegExp(`href="${prefix}/category/([^"]+)"`, 'g')
+  for (const m of html.matchAll(re)) {
     try { found.add(decodeURIComponent(m[1])) } catch { /* 跳过畸形编码 */ }
     if (found.size >= 30) break
   }
@@ -119,6 +120,7 @@ async function main() {
   try {
     await waitUntilReady()
 
+    // 快照只生成中文默认域版本；en/ru 子域在运行时走 SSR + 边缘缓存。
     const homeHtml = await snapshotPage('/', path.join(distClient, 'index.html'))
     const archiveHtml = await snapshotPage('/archive', path.join(distClient, 'archive.html'))
     // 元素周期表：内容完全静态（elements.json / isotopes.json），无需 SSR 打 DB。

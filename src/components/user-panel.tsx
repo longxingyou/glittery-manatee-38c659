@@ -660,6 +660,7 @@ function FeedbackTab({ onDone }: { onDone: () => Promise<Profile | null> }) {
         </button>
         <input ref={fileRef} type="file" hidden multiple accept="image/*,application/pdf,application/zip,text/*"
           onChange={(e) => void uploadFiles(e.target.files)} />
+        <span className="user-note" style={{ marginLeft: 8 }}>{t('user.attach.limit')}</span>
       </div>
       {attachments.length > 0 && (
         <ul className="feedback-attach-list">

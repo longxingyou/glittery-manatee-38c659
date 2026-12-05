@@ -5,6 +5,7 @@ import { publicServerFns } from '@/components/public-fns'
 import { foldPostsForLang, type PostData } from '@/lib/utils'
 import { useT, useLang } from '@/lib/i18n'
 import { usePublishedPosts } from '@/lib/use-published-posts'
+import { pageHead } from '@/lib/seo'
 
 export const Route = createFileRoute('/archive')({
   component: RouteComponent,
@@ -12,7 +13,7 @@ export const Route = createFileRoute('/archive')({
     const all = await publicServerFns.publishedPostsFn()
     return { posts: [...all].sort((a, b) => b.date.localeCompare(a.date)) }
   },
-  head: () => ({ meta: [{ title: '归档 · 笔记' }] }),
+  head: ({ matches }) => pageHead(matches, '/archive', 'meta.archive.title', 'meta.archive.desc'),
 })
 
 /** 用 Intl 取本地化月份名（如 一月 / January / Январь） */

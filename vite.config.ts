@@ -92,6 +92,10 @@ const config = defineConfig({
       },
     },
   },
+  // 本地验收多语言子域：允许用 Host: en.loong.me.uk / ru.loong.me.uk 访问 preview。
+  preview: {
+    allowedHosts: ['en.loong.me.uk', 'ru.loong.me.uk'],
+  },
 })
 
 export default config

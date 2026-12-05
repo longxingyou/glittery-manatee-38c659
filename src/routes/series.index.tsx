@@ -6,6 +6,7 @@ import { useT } from '@/lib/i18n'
 import { SeriesPalette } from '@/components/series-palette'
 import { collectionsToGroups, groupSeries, mergeStaticPosts, type CollectionLike } from '@/lib/series'
 import type { PostData } from '@/lib/utils'
+import { pageHead } from '@/lib/seo'
 
 export const Route = createFileRoute('/series/')({
   component: RouteComponent,
@@ -17,7 +18,7 @@ export const Route = createFileRoute('/series/')({
     ])
     return { posts: mergeStaticPosts(posts, staticPosts), collections }
   },
-  head: () => ({ meta: [{ title: '合集 · 笔记' }] }),
+  head: ({ matches }) => pageHead(matches, '/series', 'meta.series.title', 'meta.series.desc'),
 })
 
 function RouteComponent() {

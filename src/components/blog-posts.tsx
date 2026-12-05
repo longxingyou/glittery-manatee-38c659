@@ -52,7 +52,7 @@ export default function BlogPosts({ title, posts }: { title: string; posts: Post
 
         <div className="masonry-grid">
           {visiblePosts.slice(0, visibleCount).map((post, index) => (
-            <Link to="/posts/$slug" params={{ slug: post.slug }} key={`${post.source}-${post.id ?? post.slug}`} className={`post-card tone-${(index % 5) + 1}`}>
+            <Link to="/posts/$slug" params={{ slug: post.slug }} preload="intent" key={`${post.source}-${post.id ?? post.slug}`} className={`post-card tone-${(index % 5) + 1}`}>
               <article>
                 <div className="card-top"><span className="file-kind">{index % 3 === 0 ? 'TSX' : index % 3 === 1 ? 'MD' : 'JSON'}</span><span>{String(index + 1).padStart(2, '0')}</span>{post.language !== lang && <span className="card-lang-badge" title={t('post.lang.other', { lang: t(`lang.${post.language}`) })}>{post.language.toUpperCase()}</span>}</div>
                 <div className="card-symbol" aria-hidden="true">{['λ', '{}', '∿', '◌', '⌁'][index % 5]}</div>

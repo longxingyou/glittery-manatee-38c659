@@ -130,13 +130,14 @@ function refreshRss(request: Request, lang: PostLanguage): Promise<string> {
   return task
 }
 
-function rssResponse(xml: string): Response {
+function rssResponse(xml: string, cacheStatus: 'HIT' | 'STALE' | 'MISS'): Response {
   return new Response(xml, {
     status: 200,
     headers: {
       'Content-Type': 'application/rss+xml; charset=utf-8',
       'Cache-Control': 'public, max-age=300, s-maxage=600, stale-while-revalidate=1800',
       'X-Content-Type-Options': 'nosniff',
+      'X-Cache-Status': cacheStatus,
     },
   })
 }
@@ -180,14 +181,13 @@ export async function handleRss(request: Request): Promise<Response> {
   const cached = rssCache.get(lang)
   if (cached) {
     // 新鲜 → 直接返回；过期或上次为降级源 → 返回旧源同时后台刷新（SWR）
-    if (cached.degraded || Date.now() - cached.at >= RSS_TTL) {
-      runInBackground(refreshRss(request, lang))
-    }
-    return rssResponse(cached.xml)
+    const stale = cached.degraded || Date.now() - cached.at >= RSS_TTL
+    if (stale) runInBackground(refreshRss(request, lang))
+    return rssResponse(cached.xml, stale ? 'STALE' : 'HIT')
   }
   // 冷启动无缓存：同步等待一次构建（Neon 冷启动预算 20s）
   try {
-    return rssResponse(await refreshRss(request, lang))
+    return rssResponse(await refreshRss(request, lang), 'MISS')
   } catch (err) {
     console.error('[rss] build failed:', err)
     return new Response('RSS temporarily unavailable, please retry later.', {
@@ -253,13 +253,14 @@ function refreshSitemap(request: Request): Promise<string> {
   return task
 }
 
-function sitemapResponse(xml: string): Response {
+function sitemapResponse(xml: string, cacheStatus: 'HIT' | 'STALE' | 'MISS'): Response {
   return new Response(xml, {
     status: 200,
     headers: {
       'Content-Type': 'application/xml; charset=utf-8',
       'Cache-Control': 'public, max-age=300, s-maxage=600, stale-while-revalidate=1800, stale-if-error=86400',
       'X-Content-Type-Options': 'nosniff',
+      'X-Cache-Status': cacheStatus,
     },
   })
 }
@@ -267,13 +268,12 @@ function sitemapResponse(xml: string): Response {
 export async function handleSitemap(request: Request): Promise<Response> {
   const cached = sitemapCache.get('sitemap')
   if (cached) {
-    if (cached.degraded || Date.now() - cached.at >= SITEMAP_TTL) {
-      runInBackground(refreshSitemap(request))
-    }
-    return sitemapResponse(cached.xml)
+    const stale = cached.degraded || Date.now() - cached.at >= SITEMAP_TTL
+    if (stale) runInBackground(refreshSitemap(request))
+    return sitemapResponse(cached.xml, stale ? 'STALE' : 'HIT')
   }
   try {
-    return sitemapResponse(await refreshSitemap(request))
+    return sitemapResponse(await refreshSitemap(request), 'MISS')
   } catch (err) {
     console.error('[sitemap] build failed:', err)
     return new Response('Sitemap temporarily unavailable, please retry later.', {

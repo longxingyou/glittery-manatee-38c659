@@ -44,7 +44,10 @@ export const Route = createFileRoute('/api/study')({
           if (!asset.ok) return json({ ok: false, error: '文件不存在。' }, 404)
           const headers = new Headers(PRIVATE_HEADERS)
           headers.set('Content-Type', asset.headers.get('content-type') || 'application/octet-stream')
-          headers.set('Cache-Control', 'private, max-age=300')
+          // 鉴权下载仍走私有缓存：牌组/TSV 等内容基本随发布不变，可缓存一天；
+          // HTML 工具需要发布后及时看到新版，保持短缓存。
+          const isHtmlTool = /\.html?$/i.test(file)
+          headers.set('Cache-Control', isHtmlTool ? 'private, max-age=300' : 'private, max-age=86400')
           if (url.searchParams.get('download') === '1') {
             const name = file.split('/').pop() || 'download'
             headers.set('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(name)}`)
@@ -69,6 +72,7 @@ export const Route = createFileRoute('/api/study')({
           return new Response(doc.body, {
             headers: {
               ...PRIVATE_HEADERS,
+              'Cache-Control': 'private, max-age=3600',
               'Content-Type': 'text/markdown; charset=utf-8',
               'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(doc.file)}`,
             },

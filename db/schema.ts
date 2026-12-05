@@ -320,3 +320,20 @@ export const collectionPosts = pgTable(
     index('collection_posts_post_slug_idx').on(table.postSlug),
   ],
 )
+
+// 用户本地状态的跨设备同步（阅读笔记、CET 错题本等）。
+// 客户端本地优先：本地写入立即生效，随后按 updatedAt 合并上云；
+// 服务端只保存每个用户每个 key 的最后一个版本（last-write-wins）。
+export const userState = pgTable(
+  'user_state',
+  {
+    userId: text('user_id').notNull(), // 自建 users.id
+    key: text('key').notNull(), // 业务键（白名单见 /api/user-state）
+    value: text('value').notNull().default(''), // 序列化后的值（文本/JSON 字符串）
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.key] }),
+    index('user_state_user_updated_idx').on(table.userId, table.updatedAt),
+  ],
+)

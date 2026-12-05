@@ -352,6 +352,24 @@ export default {
       })
     }
 
+    // 同源写请求纵深防御（配合 sg_auth 的 SameSite=Lax）：
+    // 浏览器在跨站表单/脚本发起请求时会带 Sec-Fetch-Site: cross-site，
+    // 这里直接拒绝所有写方法。服务端回调（Telegram/网关等）没有该请求头，
+    // 不会命中此分支；站内表单一律是 same-origin，不受影响。
+    const secFetchSite = request.headers.get('sec-fetch-site')
+    const isWriteMethod =
+      request.method !== 'GET' && request.method !== 'HEAD' && request.method !== 'OPTIONS'
+    if (isWriteMethod && secFetchSite === 'cross-site') {
+      return new Response(JSON.stringify({ error: 'Forbidden' }), {
+        status: 403,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+          Vary: 'Origin',
+        },
+      })
+    }
+
     // 评论写操作限流（发/编/删）；读取评论、附件上传、X岛、TTS 不受影响
     const limited = await commentWriteRateLimit(request, url)
     if (limited) return limited

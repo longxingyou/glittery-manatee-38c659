@@ -12,6 +12,8 @@ import {
   Sparkles,
 } from 'lucide-react'
 
+import { pullAndMergeUserState } from '@/lib/user-state-client'
+
 type DocMeta = { slug: string; order: number; title: string; group: string }
 type Tab = 'docs' | 'anki' | 'cet' | 'downloads'
 
@@ -175,6 +177,22 @@ export function StudyHub() {
   const [filter, setFilter] = React.useState('')
   const [deckId, setDeckId] = React.useState(DECKS[0]!.id)
   const [tool, setTool] = React.useState<'score' | 'errors'>('score')
+  const [toolReload, setToolReload] = React.useState(0)
+  const [syncState, setSyncState] = React.useState<'idle' | 'syncing' | 'done' | 'offline'>('idle')
+
+  // CET 错题本与父页面同源，共用 localStorage。进入工具前先按账号合并：
+  // 服务端较新 → 覆盖本地并重挂 iframe；本地较新 → 直接推上去。
+  React.useEffect(() => {
+    if (tab !== 'cet' || tool !== 'errors') return
+    let alive = true
+    setSyncState('syncing')
+    void pullAndMergeUserState(['mistakes.v1']).then((res) => {
+      if (!alive) return
+      setSyncState(res.ok ? 'done' : 'offline')
+      if (res.applied.includes('mistakes.v1')) setToolReload((n) => n + 1)
+    })
+    return () => { alive = false }
+  }, [tab, tool])
 
   React.useEffect(() => {
     let alive = true
@@ -331,13 +349,17 @@ export function StudyHub() {
           </div>
           <div className="panel study-iframe-wrap">
             <iframe
-              key={tool}
+              key={`${tool}-${toolReload}`}
               title={tool === 'score' ? 'CET 计分器' : '错题本'}
               src={studyFile(tool === 'score' ? 'study/tools/cet-score.html' : 'study/tools/error-notebook.html')}
               sandbox="allow-scripts allow-same-origin allow-forms"
             />
           </div>
-          <p className="study-muted">工具数据保存在当前浏览器 localStorage；换设备不会自动同步。</p>
+          <p className="study-muted">
+            {tool === 'errors'
+              ? `错题本数据本地优先，并已按账号自动同步到其他设备。${syncState === 'syncing' ? ' 正在同步…' : syncState === 'offline' ? ' 当前离线，联网后会自动补同步。' : ''}`
+              : '计分器不保存数据，刷新即重置。'}
+          </p>
         </div>
       )}
 

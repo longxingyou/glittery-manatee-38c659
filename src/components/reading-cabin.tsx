@@ -8,6 +8,7 @@ import { CabinRunner } from '@/components/cabin-runner'
 import { useT } from '@/lib/i18n'
 import { publicServerFns } from '@/components/public-fns'
 import { collectionsToGroups, mergeStaticPosts, type CollectionLike } from '@/lib/series'
+import { pullAndMergeUserState, saveLocalState } from '@/lib/user-state-client'
 import type { PostData } from '@/lib/utils'
 
 /**
@@ -172,7 +173,8 @@ export function ReadingCabin() {
   const [sound, setSound] = React.useState(false)
   const [crt, setCrt] = React.useState(true)
 
-  const [tab, setTab] = React.useState<Tab>('books')
+  // 默认落在桌宠页：3D 猫是这一页的重点，避免访客找不到。
+  const [tab, setTab] = React.useState<Tab>('pet')
   const [selected, setSelected] = React.useState(0)
   const [out, setOut] = React.useState<string[]>([])
 
@@ -262,6 +264,16 @@ export function ReadingCabin() {
 
   React.useEffect(() => {
     try { setNote(localStorage.getItem(NOTE_KEY) ?? '') } catch { /* 隐私模式忽略 */ }
+    // 登录后按账号合并便签：服务端更新则覆盖本地；本地更新则推上去。
+    let alive = true
+    void pullAndMergeUserState([NOTE_KEY]).then((res) => {
+      if (!alive || !res.applied.includes(NOTE_KEY)) return
+      // 用户可能已经开始输入：只在焦点不在输入框时覆盖，避免吞掉正在敲的内容。
+      const active = document.activeElement
+      if (active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement) return
+      try { setNote(localStorage.getItem(NOTE_KEY) ?? '') } catch { /* ignore */ }
+    })
+    return () => { alive = false }
   }, [])
 
   React.useEffect(() => {
@@ -563,7 +575,8 @@ export function ReadingCabin() {
   }
 
   const saveNote = React.useCallback((value: string) => {
-    try { localStorage.setItem(NOTE_KEY, value) } catch { /* 隐私模式忽略 */ }
+    // 本地立即生效，1.5s 防抖后按账号同步到其他设备。
+    saveLocalState(NOTE_KEY, value)
     setNoteSaved(true)
   }, [])
 
@@ -1180,6 +1193,7 @@ export function ReadingCabin() {
             >
               <span className="cabin-term-tab-index">{index}</span>
               {t(`cabin.tui.${item}`)}
+              {item === 'pet' && <span className="cabin-term-tab-3d">3D</span>}
               {item === 'note' && note && <span className="cabin-term-tab-dirty">*</span>}
             </button>
           ))}
@@ -1547,6 +1561,7 @@ export function ReadingCabin() {
           <span className="cabin-status-optional">UTF-8</span>
           <span className="cabin-status-optional">LF</span>
           <span className="cabin-status-spacer" />
+          <button type="button" className="cabin-status-btn" onClick={() => setTab('pet')} title={t('cabin.tui.pet.hint')}>3D</button>
           <button type="button" className="cabin-status-btn is-cat" onClick={petCat} aria-label={t('cabin.cat')}>
             <span className="cabin-status-face" aria-hidden="true">{catFace}</span>
             <span className="cabin-status-mood">miso: {activeMood}</span>

@@ -614,6 +614,32 @@ function escapeRegExp(s: string) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
+/**
+ * 搜索归一化：统一全角/半角、中英标点与连续空白（NFKC + 小写）。
+ * 只用于相关性打分，不改变实际展示文本，避免把「GPT-4」这类词拆坏。
+ */
+function normalizeSearchText(input: string): string {
+  return input
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[“”‘’"'`·•・\-_/\\|,，.。!！?？:：;；()（）\[\]【】{}<>《》]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** 归一化后按「标题全等 > 标题前缀 > 标题包含 > 摘要 > 正文」打分。 */
+function scoreSearchHit(nq: string, title: string, summary: string, content: string): number {
+  if (!nq) return 0
+  const nqCompact = nq.replace(/ /g, '')
+  const titleCompact = title.replace(/ /g, '')
+  if (title === nq || (nqCompact && titleCompact === nqCompact)) return 1200
+  if (title.startsWith(nq) || (nqCompact && titleCompact.startsWith(nqCompact))) return 900
+  if (title.includes(nq)) return 650
+  if (summary.includes(nq)) return 350
+  if (content.includes(nq)) return 180
+  return 0
+}
+
 function snippetFor(re: RegExp, text: string) {
   const m = re.exec(text)
   if (!m) return ''
@@ -639,6 +665,7 @@ function SearchPalette({ open, onClose, user, isAdmin }: { open: boolean; onClos
   const [commentLoading, setCommentLoading] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const dialogRef = useRef<HTMLElement>(null)
+  const normCacheRef = useRef(new Map<string, { title: string; summary: string; content: string }>())
   useFocusTrap(open, dialogRef)
 
   // 评论搜索（走服务器 myCommentsFn / adminCommentsFn）
@@ -725,15 +752,59 @@ function SearchPalette({ open, onClose, user, isAdmin }: { open: boolean; onClos
     } else {
       re = new RegExp(escapeRegExp(q), 'i')
     }
-    const hits: SearchHit[] = []
-    for (const post of visiblePosts) {
-      const raw = post.content || ''
-      if (re.test(post.title)) hits.push({ post, field: 'title', snippet: snippetFor(re, raw || post.summary || '') })
-      else if (raw && re.test(raw)) hits.push({ post, field: 'content', snippet: snippetFor(re, raw) })
-      else if (post.summary && re.test(post.summary)) hits.push({ post, field: 'summary', snippet: snippetFor(re, post.summary) })
-      if (hits.length >= 50) break
+    const nq = mode === 'text' ? normalizeSearchText(q) : ''
+    // 正文归一化较重：按「slug + 正文长度」缓存，翻页/多篇文章时只算一次。
+    const normCache = normCacheRef.current
+    const normOf = (post: PostData) => {
+      const cacheKey = `${post.slug}:${post.content?.length || 0}`
+      const cached = normCache.get(cacheKey)
+      if (cached) return cached
+      const value = {
+        title: normalizeSearchText(post.title || ''),
+        summary: normalizeSearchText(post.summary || ''),
+        content: normalizeSearchText(post.content || ''),
+      }
+      if (normCache.size > 200) normCache.clear()
+      normCache.set(cacheKey, value)
+      return value
     }
-    return { hits, regexError: false }
+    const scored: { hit: SearchHit; score: number; order: number }[] = []
+    for (let i = 0; i < visiblePosts.length; i++) {
+      const post = visiblePosts[i]!
+      const raw = post.content || ''
+      const titleText = post.title || ''
+      const summaryText = post.summary || ''
+      let score = 0
+      let field: SearchHit['field'] | null = null
+      if (mode === 'text') {
+        const n = normOf(post)
+        score = scoreSearchHit(nq, n.title, n.summary, n.content)
+        if (score >= 650) field = 'title'
+        else if (score >= 350) field = 'summary'
+        else if (score > 0) field = 'content'
+      } else if (re.test(titleText)) {
+        score = 500
+        field = 'title'
+      } else if (summaryText && re.test(summaryText)) {
+        score = 300
+        field = 'summary'
+      } else if (raw && re.test(raw)) {
+        score = 200
+        field = 'content'
+      }
+      if (!field || score <= 0) continue
+      const snippetSource = field === 'title' ? raw || summaryText : field === 'content' ? raw : summaryText
+      const snippet = (snippetSource && re.test(snippetSource) ? snippetFor(re, snippetSource) : '') || summaryText.slice(0, 80)
+      scored.push({ hit: { post, field, snippet }, score, order: i })
+    }
+    scored.sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score
+      const ta = new Date(a.hit.post.date).getTime() || 0
+      const tb = new Date(b.hit.post.date).getTime() || 0
+      if (tb !== ta) return tb - ta
+      return a.order - b.order
+    })
+    return { hits: scored.slice(0, 50).map((entry) => entry.hit), regexError: false }
   }, [query, mode, visiblePosts])
 
   if (!open) return null

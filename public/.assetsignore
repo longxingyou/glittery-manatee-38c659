@@ -1,0 +1,3 @@
+# Cloudflare Workers Assets 上传排除清单。
+# 单个资源上限 25 MiB；未压缩的 WIP 模型先不发布，压缩后再从下一行移除。
+models/cabin-cat4.glb

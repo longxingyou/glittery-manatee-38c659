@@ -554,6 +554,15 @@ const schemaStatements = [
       reset_expires TIMESTAMPTZ,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )`,
+    // 用户本地状态的跨设备同步（阅读笔记 / CET 错题本）：每个用户每个 key 一行
+    sql`CREATE TABLE IF NOT EXISTS user_state (
+      user_id TEXT NOT NULL,
+      key TEXT NOT NULL,
+      value TEXT NOT NULL DEFAULT '',
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (user_id, key)
+    )`,
+    sql`CREATE INDEX IF NOT EXISTS user_state_user_updated_idx ON user_state (user_id, updated_at)`,
 ]
 
 // 对外导出的幂等建表（懒取客户端再调用）
@@ -1051,6 +1060,72 @@ export async function getAdminStatus(): Promise<AdminStatus> {
     isAdmin: !!me && all.has(me.email.toLowerCase()),
     adminConfigured: all.size > 0,
   }
+}
+
+// =================================================================
+// 用户本地状态跨设备同步（阅读笔记 / CET 错题本）
+// 客户端本地优先：本地写入立即生效并更新本地时间戳，随后按 updatedAt 合并上云。
+// 服务端 last-write-wins：只有更新时间不早于现有行时才覆盖，旧设备不会回滚新内容。
+// =================================================================
+
+export type UserStateRow = { key: string; value: string; updatedAt: string }
+
+export async function listUserState(
+  userId: string,
+  keys?: string[],
+  sinceMs?: number,
+): Promise<UserStateRow[]> {
+  if (!isDbConfigured()) return []
+  return readWithSchemaFallback(async () => {
+    const keyFilter = keys && keys.length > 0
+      ? sql`AND key IN (${sql.join(keys.map((k) => sql`${k}`), sql`, `)})`
+      : sql``
+    const sinceFilter = sinceMs && sinceMs > 0
+      ? sql`AND updated_at > to_timestamp(${sinceMs / 1000})`
+      : sql``
+    const res = await useDb().execute(sql`
+      SELECT key, value, updated_at
+      FROM user_state
+      WHERE user_id = ${userId}
+      ${keyFilter} ${sinceFilter}
+      ORDER BY updated_at DESC
+    `)
+    const rows = (res as unknown as {
+      rows?: Array<{ key: string; value: string; updated_at: string | Date }>
+    }).rows || []
+    return rows.map((row) => ({
+      key: row.key,
+      value: row.value,
+      updatedAt: new Date(row.updated_at).toISOString(),
+    }))
+  })
+}
+
+export async function upsertUserState(
+  userId: string,
+  items: Array<{ key: string; value: string; updatedAt?: number }>,
+): Promise<UserStateRow[]> {
+  if (!isDbConfigured()) throw new Error('数据库未配置，暂时无法同步。')
+  if (items.length === 0) return []
+  await ensureSchema()
+  const now = Date.now()
+  const values = sql.join(
+    items.map((item) => {
+      // 设备时钟可能偏快；钳制到当前时间，避免未来时间戳永久压住其它设备。
+      const ts = Math.min(Math.max(0, item.updatedAt || now), now)
+      return sql`(${userId}, ${item.key}, ${item.value}, to_timestamp(${ts / 1000}))`
+    }),
+    sql`, `,
+  )
+  await useDb().execute(sql`
+    INSERT INTO user_state (user_id, key, value, updated_at)
+    VALUES ${values}
+    ON CONFLICT (user_id, key) DO UPDATE SET
+      value = EXCLUDED.value,
+      updated_at = EXCLUDED.updated_at
+    WHERE user_state.updated_at <= EXCLUDED.updated_at
+  `)
+  return listUserState(userId, items.map((item) => item.key))
 }
 
 export async function requireAdmin() {

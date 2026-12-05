@@ -5464,6 +5464,11 @@ body.sg-xdnmb-imm .admin-content { padding: 10px 12px 64px; }
 }
 .cabin-term-tab-index { color: var(--term-faint); font-size: 9px; }
 .cabin-term-tab.is-active .cabin-term-tab-index { color: var(--term-green); }
+.cabin-term-tab-3d {
+  padding: 0 4px; border: 1px solid rgba(86, 212, 221, .5); border-radius: 3px;
+  color: var(--term-cyan, #56d4dd); font-size: 8px; line-height: 12px; letter-spacing: .04em;
+}
+.cabin-term-tab.is-active .cabin-term-tab-3d { background: rgba(86, 212, 221, .16); }
 .cabin-term-tab-dirty { color: var(--term-orange); }
 .cabin-term-tab-fill { flex: 1; }
 .cabin-term-tab-clock { display: flex; align-items: center; color: var(--term-faint); font-size: 10px; }
@@ -5854,6 +5859,12 @@ body.sg-xdnmb-imm .admin-content { padding: 10px 12px 64px; }
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   color: #e8f1fb; font: 16px var(--term-mono); text-shadow: 0 0 14px rgba(86, 212, 221, .4);
 }
+.cabin-cat3d-fallback.is-loading { gap: 8px; font-size: 12px; color: #8fa3b8; }
+.cabin-cat3d-spinner {
+  width: 12px; height: 12px; border: 2px solid rgba(86, 212, 221, .25); border-top-color: #56d4dd;
+  border-radius: 50%; animation: cabin-spin .8s linear infinite;
+}
+@keyframes cabin-spin { to { transform: rotate(360deg); } }
 .cabin-cat3d-bubble {
   position: absolute; right: 10px; top: 10px;
   max-width: 62%; padding: 5px 9px; border: 1px solid #2b3b4f; border-radius: 5px;

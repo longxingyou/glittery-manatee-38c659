@@ -5,7 +5,7 @@ description: 发布 Syntax Garden 的 Cloudflare Worker 网站与 Azure botapi �
 
 # Deploy SG Stack
 
-> 最后核对：2026-12-06（三语站点、gw/dl 新域、每小时 cron、deploy 内置 check:public）。
+> 最后核对：2026-12-06（三语站点、gw/dl 新域、每小时 cron、deploy 内置 check:public、猫模型 gzip 分片）。
 
 Syntax Garden 的发布流程。改动分两部分，先判断本次改动涉及哪些，再走对应流程。
 
@@ -54,6 +54,34 @@ pnpm run deploy
 如果 `[public-check]` 失败：部署本身通常已经成功，只是公开索引不一致；先看它列出的缺失 slug，再手动跑 `pnpm check:public` 复核。不要直接回滚。
 
 部署后首次访问可能超时或很慢：Worker 内存缓存清空 + Neon 冷启动，整点 cron（`0 * * * *`）会刷新 KV 并预热 Neon；首访等 0.5~3 秒或手动访问一次预热即可，不要因此回滚。
+
+## 3D 猫模型（大文件）发布
+
+`public/models/cabin-cat4.glb` 约 **192.9 MiB**，远超 Workers 单静态资源 **25 MiB** 上限，所以不能直接当普通静态资源发布（已由 `public/.assetsignore` 排除，且列在 `.gitignore`）。R2 需要 Dashboard 开通 + 账单信息（无信用卡时 API 一律返回 **10042**），本项目改用 **gzip 分片 + Workers 静态资源**，免费且不限请求数。
+
+固定流程：
+
+1. 模型重新导出后，运行 `pnpm split:cat`（即 `node scripts/split-cat-model.mjs`）。
+   - 按 32 MiB 原始数据切片、每片独立 gzip，输出到 `public/models/cabin-cat4-parts/<sha256前12位>/`。
+   - 当前 7 片、合计约 **57.4 MiB**，最大单片约 **22.8 MiB**（必须 < 25 MiB，脚本会自检并报错）。
+2. 脚本会校验 `src/components/cabin-cat-3d.tsx` 里的 `MODEL_PACK` 是否等于新哈希目录；不一致会**非零退出**。把打印出来的 `MODEL_PACK = '/models/cabin-cat4-parts/<hash>'` 同步到组件后重跑。
+3. `pnpm run deploy` 已把 `split:cat` 放在最前面，正常发布无需手动切分；但**绝不能跳过哈希校验**，也不要手工复用旧哈希目录放新内容。
+4. 分片目录和原始 glb 都已在 `.gitignore`（部署时本地生成并随 `dist/client` 上传，不入库）。
+
+运行时链路：生产环境读同目录 `manifest.json` → 并行 `fetch` 各 `part-N.gz` → `DecompressionStream('gzip')` → 拼成整块 `ArrayBuffer` → `GLTFLoader.parseAsync`。本地 dev 默认直读原始 glb；需要验证分片链路时打开 `https://loong.me.uk/admin/cabin?catpack=1`（DEV 下也可用）。
+
+缓存要点：`worker.ts` 对 `/models/cabin-cat4-parts/` 下发 `Cache-Control: public, max-age=31536000, immutable` + `Cloudflare-CDN-Cache-Control` 一年。**immutable 意味着同一个 URL 永久不重新校验**，所以内容一变必须换哈希目录（脚本自动做），绝不能覆盖已发布的哈希目录。
+
+跳跃动画 `cabin-cat-jump.glb` 是独立的小文件（约 43 KB），仍走普通 `/models/` 静态资源；每次重烘后必须把组件里的 `JUMP_URL` 版本号递增（如 `?v=8` → `?v=9`），否则浏览器会继续用旧动画。
+
+发布后验证（任选其一，国内直连慢时用 `curl.exe` 加 `--max-time`）：
+
+```powershell
+curl.exe -s -o NUL -w "%{http_code} %{size_download}\n" --max-time 120 "https://loong.me.uk/models/cabin-cat4-parts/<hash>/manifest.json"
+curl.exe -sI --max-time 60 "https://loong.me.uk/models/cabin-cat4-parts/<hash>/part-0.gz"
+```
+
+期望：manifest `200`；分片 `200` 且带 `Cache-Control: public, max-age=31536000, immutable`（首次 `CF-Cache-Status: MISS`，之后 `HIT`）；`part-0.gz` 大小约 15,082,951 字节（当前哈希 `49c4e5908e1f`）。
 
 ## 网关脚本发布（server.mjs）
 
@@ -124,5 +152,6 @@ pnpm wrangler secret put <SECRET_NAME>
 - 网站三语域名可打开：`loong.me.uk` / `en.loong.me.uk` / `ru.loong.me.uk`（冷启动等待后）
 - 公开索引可访问：`/llms.txt`、`/sitemap.xml`、`/rss.xml`、`/feed.json` 均返回 200
 - `pnpm check:public` 通过（`pnpm run deploy` 已自动执行；手动复核也用它）
+- 改了猫模型时：manifest 与各分片 200、缓存头为 immutable、`?catpack=1` 能正常加载（或本地起静态服务器验证解压拼接）
 - 涉及下载改动时：桌面 Edge 测一次（Network 看 `gw.` 请求 206/协议），手机关浏览器重开测一次
 - 1.2GB 参照文件完整大小为 1,200,791,668 字节，可用于字节级校验

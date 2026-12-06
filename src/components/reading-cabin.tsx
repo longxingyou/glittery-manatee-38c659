@@ -1,21 +1,32 @@
 import * as React from 'react'
 import { Link } from '@tanstack/react-router'
-import { ArrowUpRight, CornerDownLeft, Download, Play, Sparkles } from 'lucide-react'
+import {
+  ArrowUpRight,
+  BookOpen,
+  ChevronRight,
+  CornerDownLeft,
+  Download,
+  FileText,
+  Folder,
+  Globe2,
+  Play,
+  Sparkles,
+} from 'lucide-react'
 
-import openLibraryData from '../../content/open-library.json'
 import { CabinCat3D } from '@/components/cabin-cat-3d'
 import { CabinRunner } from '@/components/cabin-runner'
+import { PdfViewer } from '@/components/pdf-viewer'
 import { useT } from '@/lib/i18n'
 import { publicServerFns } from '@/components/public-fns'
 import { collectionsToGroups, mergeStaticPosts, type CollectionLike } from '@/lib/series'
 import { pullAndMergeUserState, saveLocalState } from '@/lib/user-state-client'
-import type { PostData } from '@/lib/utils'
+import { formatBytes, type PostData } from '@/lib/utils'
 
 /**
  * 后台彩蛋：终端阅读小屋（/admin/cabin）。
  *
  * 视觉参考了 ranger / btop / neofetch / tmux / VS Code 集成终端：
- * 左侧资源树、主面板、底部命令输入、状态栏、CRT 扫描线，以及一只会走动、
+ * 左侧资源树、主面板、底部命令输入、状态栏，以及一只会走动、
  * 打盹、被摸会冒爱心的 ASCII 桌宠猫 miso。
  *
  * 所有数据仍然来自真实合集；便签、环境音与猫的心情只留在当前设备。
@@ -44,22 +55,114 @@ type OpenLibraryVideo = {
   filename?: string
 }
 
-type OpenLibraryMaterial = { title: string; url: string; size?: string }
-
+// 开放资料库：与公开 /library 页共用同一套静态清单（运行时按需分片加载）。
 type OpenLibraryCourse = {
   id: string
-  source: string
-  category: string
+  category?: string
   name: string
   short?: string
   meta?: string
-  materials?: OpenLibraryMaterial[]
-  videos: OpenLibraryVideo[]
+  videoCount: number
+  file: string
 }
 
-const OPEN_LIBRARY = openLibraryData as {
+type VideoManifest = {
+  generatedAt: string
   stats: { courses: number; videos: number; materials: number; sizeLabel: string }
   courses: OpenLibraryCourse[]
+}
+
+type VideoCourseFile = { id: string; videos: OpenLibraryVideo[] }
+
+type LibraryFolder = {
+  id: number
+  name: string
+  count: number
+  size: number
+  sizeLabel: string
+  file: string
+  pdfs?: number
+  notebooks?: number
+  sites?: number
+}
+
+type LibraryIndex = {
+  generatedAt?: string
+  totals: {
+    pdfs: number
+    pdfSizeLabel: string
+    notebooks: number
+    notebookSizeLabel: string
+    webSites: number
+    webPages: number
+  }
+  categories: { id: number; name: string; count: number; sizeLabel: string; file: string }[]
+  folders?: LibraryFolder[]
+}
+
+type LibraryFile = { t: string; p: string; s?: number; u: string }
+type DirFile = LibraryFile & { k?: 'pdf' | 'notebook'; m?: number }
+type FolderSite = { name: string; pages: number; sizeLabel?: string; previewUrl?: string }
+// 目录节点：n 名称 / c 子树资料数 / s 子树字节 / f 本层文件数 / i 分片 id / d 子目录
+type FolderNode = { n: string; c: number; s: number; f: number; i: number; d?: FolderNode[]; site?: FolderSite }
+type FolderTree = { v: number; category: string; base: string; count: number; size: number; root: FolderNode }
+type DirPayload = { v: number; path: string; files: DirFile[] }
+type BookCollection = { name: string; files: LibraryFile[] }
+type BooksPayload = { v: number; category: string; collections: BookCollection[] }
+type NotebooksPayload = { v: number; files: LibraryFile[] }
+type WebSite = {
+  name: string
+  dir: string
+  category: string
+  pages: number
+  files: number
+  size?: number
+  sizeLabel: string
+  entry: string
+  previewUrl?: string
+}
+type WebPayload = { v: number; sites: WebSite[] }
+
+type LibMode = 'videos' | 'books' | 'sites'
+type LibReader = { kind: 'pdf' | 'notebook' | 'site'; title: string; url: string; size?: number }
+
+const LIB_LIST_LIMIT = 300
+
+async function fetchJson<T>(url: string): Promise<T> {
+  const res = await fetch(url)
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  return (await res.json()) as T
+}
+
+// 搜索归一化：兼容带组合符的拉丁字母与俄语 ё/е，空格分词后逐词 AND 匹配。
+function libTokens(value: string) {
+  return value
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .split(/\s+/)
+    .filter(Boolean)
+}
+
+function libMatches(text: string, tokens: string[]) {
+  if (tokens.length === 0) return true
+  const folded = text
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+  return tokens.every((token) => folded.includes(token))
+}
+
+function libNodeAt(root: FolderNode, path: string[]) {
+  let node = root
+  for (const name of path) {
+    const next = node.d?.find((child) => child.n === name)
+    if (!next) break
+    node = next
+  }
+  return node
 }
 
 const PHASES: Phase[] = ['dawn', 'day', 'dusk', 'night']
@@ -69,7 +172,7 @@ const TABS: Tab[] = ['books', 'library', 'pet', 'fortune', 'note']
 
 const COMMANDS = [
   'help', 'ls', 'open', 'books', 'library', 'fortune', 'weather', 'time',
-  'lamp', 'sound', 'crt', 'zen', 'note', 'pet', 'cat', 'feed',
+  'lamp', 'sound', 'zen', 'note', 'pet', 'cat', 'feed',
   'owo', 'qwq', 'debug', 'game', 'nyan', 'matrix', 'sl', 'cowsay',
   'neofetch', 'clear', 'reset', 'whoami', 'sudo', 'exit',
 ] as const
@@ -107,7 +210,10 @@ const CRYSTAL = `      .-"""-.
      \\  '-'  /
       '-...-'`
 
-const CAT_LINES = ['purr.', 'meow.', '$ cat /dev/attention', 'miso approves.', 'ok, one more chin scratch.']
+// 摸猫时的气泡文案池：i18n key 列表，随机取一条（避免连点重复同一条）。
+const CAT_LINE_KEYS = Array.from({ length: 14 }, (_, index) => `cabin.pet.line.${index + 1}`)
+// 1.4 秒内连点 5 次会进入炸毛态。
+const CAT_ANGRY_KEYS = Array.from({ length: 4 }, (_, index) => `cabin.pet.angry.${index + 1}`)
 
 const NYAN_FRAMES = [
   `   /\\_/\\
@@ -161,9 +267,30 @@ export function ReadingCabin() {
   const [posts, setPosts] = React.useState<PostData[] | null>(null)
   const [collections, setCollections] = React.useState<CollectionLike[]>([])
   const [failed, setFailed] = React.useState(false)
+  // 开放资料库（TUI 版）：与 /library 共用运行时清单，视频按课程分片加载。
   const [libraryQuery, setLibraryQuery] = React.useState('')
-  const [libraryCourseId, setLibraryCourseId] = React.useState(OPEN_LIBRARY.courses[0]?.id ?? '')
+  const [libraryCourseId, setLibraryCourseId] = React.useState('')
   const [libraryVideo, setLibraryVideo] = React.useState<{ course: OpenLibraryCourse; video: OpenLibraryVideo } | null>(null)
+  const [libMode, setLibMode] = React.useState<LibMode>('videos')
+  const [libManifest, setLibManifest] = React.useState<VideoManifest | null>(null)
+  const [libManifestError, setLibManifestError] = React.useState(false)
+  const [libCourses, setLibCourses] = React.useState<Record<string, OpenLibraryVideo[]>>({})
+  const [libIndex, setLibIndex] = React.useState<LibraryIndex | null>(null)
+  const [libIndexError, setLibIndexError] = React.useState(false)
+  const [libFolder, setLibFolder] = React.useState('')
+  const [libTree, setLibTree] = React.useState<FolderTree | null>(null)
+  const [libTreeError, setLibTreeError] = React.useState(false)
+  const [libPath, setLibPath] = React.useState<string[]>([])
+  const [libDir, setLibDir] = React.useState<DirPayload | null>(null)
+  const [libDirError, setLibDirError] = React.useState(false)
+  const [libDirLimit, setLibDirLimit] = React.useState(LIB_LIST_LIMIT)
+  const [libBooks, setLibBooks] = React.useState<BooksPayload | null>(null)
+  const [libBooksError, setLibBooksError] = React.useState(false)
+  const [libNotebooks, setLibNotebooks] = React.useState<NotebooksPayload | null>(null)
+  const [libWeb, setLibWeb] = React.useState<WebPayload | null>(null)
+  const [libWebError, setLibWebError] = React.useState(false)
+  const [libReader, setLibReader] = React.useState<LibReader | null>(null)
+  const [libRetry, setLibRetry] = React.useState(0)
 
   // 初值固定为夜晚：服务端 UTC 与访客本地时区不同，挂载后再校正。
   const [phase, setPhase] = React.useState<Phase>('night')
@@ -171,7 +298,6 @@ export function ReadingCabin() {
   const [lamp, setLamp] = React.useState(true)
 
   const [sound, setSound] = React.useState(false)
-  const [crt, setCrt] = React.useState(true)
 
   // 默认落在桌宠页：3D 猫是这一页的重点，避免访客找不到。
   const [tab, setTab] = React.useState<Tab>('pet')
@@ -234,6 +360,10 @@ export function ReadingCabin() {
   const faceTimer = React.useRef(0)
   const touchStart = React.useRef<{ x: number; y: number } | null>(null)
   const lastActivity = React.useRef(Date.now())
+  const lastCatLine = React.useRef(-1)
+  const libBookPending = React.useRef(new Set<string>())
+  const libNotesPending = React.useRef(false)
+  const libCoursePending = React.useRef(new Set<string>())
   const pokeCount = React.useRef(0)
   const pokeAt = React.useRef(0)
   const nyanTimer = React.useRef(0)
@@ -306,7 +436,7 @@ export function ReadingCabin() {
 
   React.useEffect(() => {
     if (!bootDone) return
-    const id = window.setTimeout(() => inputRef.current?.focus(), 80)
+    const id = window.setTimeout(() => focusPromptIfDesktop(), 80)
     return () => window.clearTimeout(id)
   }, [bootDone])
 
@@ -345,7 +475,7 @@ export function ReadingCabin() {
     const onBlur = () => {
       if (faceTimer.current) window.clearTimeout(faceTimer.current)
       setFace('sad')
-      setBubble('come back?')
+      setBubble(t('cabin.pet.leave'))
       if (bubbleTimer.current) window.clearTimeout(bubbleTimer.current)
       bubbleTimer.current = window.setTimeout(() => setBubble(''), 4000)
     }
@@ -359,7 +489,7 @@ export function ReadingCabin() {
       window.removeEventListener('blur', onBlur)
       window.removeEventListener('focus', onFocus)
     }
-  }, [])
+  }, [t])
 
   React.useEffect(() => {
     const id = window.setInterval(() => {
@@ -408,7 +538,7 @@ export function ReadingCabin() {
     const arrive = window.setTimeout(() => {
       setCatMood('purr')
       setPetCount((value) => value + 1)
-      setBubble('nom.')
+      setBubble(t('cabin.pet.nom'))
     }, 2300)
     const settle = window.setTimeout(() => {
       setFish(null)
@@ -419,7 +549,7 @@ export function ReadingCabin() {
       window.clearTimeout(arrive)
       window.clearTimeout(settle)
     }
-  }, [fish])
+  }, [fish, t])
 
   // 命令面板：打开时聚焦搜索框，移动选项时保持可见。
   React.useEffect(() => {
@@ -433,10 +563,24 @@ export function ReadingCabin() {
     paletteListRef.current?.querySelector<HTMLElement>('.is-active')?.scrollIntoView({ block: 'nearest' })
   }, [paletteOpen, paletteIndex, paletteQuery])
 
-  // 全局快捷键：⌘/Ctrl+K 命令面板，Alt+1..4 切面板。
+  // 全屏专注时锁住站点页面的滚动，退出后恢复。
+  React.useEffect(() => {
+    if (!zen) return
+    const previous = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => { document.body.style.overflow = previous }
+  }, [zen])
+
+  // 全局快捷键：⌘/Ctrl+K 命令面板，Alt+1..4 切面板，Esc 关闭浮层 / 退出全屏。
   React.useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        // 焦点在输入框时把 Esc 留给输入框自己处理（清空内容）。
+        const target = event.target
+        if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return
+        if (libraryVideo) { setLibraryVideo(null); return }
+        if (libReader) { setLibReader(null); return }
+        if (zen) { setZen(false); return }
         setLibraryVideo(null)
         return
       }
@@ -455,7 +599,7 @@ export function ReadingCabin() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [libraryVideo, libReader, zen])
 
   React.useEffect(() => () => {
     if (saveTimer.current) window.clearTimeout(saveTimer.current)
@@ -471,6 +615,212 @@ export function ReadingCabin() {
     audioRef.current = null
     if (audio) void audio.ctx.close().catch(() => { /* 已关闭 */ })
   }, [])
+
+  // ── 开放资料库：与公开 /library 共用清单，按需加载分片 ──
+  React.useEffect(() => {
+    if (libManifest || libManifestError) return
+    let alive = true
+    fetchJson<VideoManifest>(`/library/videos/index.json?t=${Date.now()}`)
+      .then((data) => { if (alive) setLibManifest(data) })
+      .catch(() => { if (alive) setLibManifestError(true) })
+    return () => { alive = false }
+  }, [libManifest, libManifestError, libRetry])
+
+  React.useEffect(() => {
+    if (tab !== 'library' || libIndex || libIndexError) return
+    let alive = true
+    fetchJson<LibraryIndex>(`/library/index.json?v=2&t=${Date.now()}`)
+      .then((data) => { if (alive) setLibIndex(data) })
+      .catch(() => { if (alive) setLibIndexError(true) })
+    return () => { alive = false }
+  }, [tab, libIndex, libIndexError, libRetry])
+
+  React.useEffect(() => {
+    if (tab !== 'library' || libWeb || libWebError) return
+    let alive = true
+    fetchJson<WebPayload>('/library/web.json')
+      .then((data) => { if (alive) setLibWeb(data) })
+      .catch(() => { if (alive) setLibWebError(true) })
+    return () => { alive = false }
+  }, [tab, libWeb, libWebError, libRetry])
+
+  const libFolders = libIndex?.folders ?? []
+  const libActiveFolder = libFolders.find((folder) => String(folder.id) === libFolder)
+    ?? libFolders.find((folder) => folder.count > 0)
+    ?? libFolders[0]
+  const libCoursesList = libManifest?.courses ?? []
+  const libActiveCourse = libCoursesList.find((course) => course.id === libraryCourseId) ?? libCoursesList[0]
+  const libQueryTokens = React.useMemo(() => libTokens(libraryQuery), [libraryQuery])
+
+  // 当前课程的集数分片
+  React.useEffect(() => {
+    if (tab !== 'library' || libMode !== 'videos' || !libManifest || !libActiveCourse || libManifestError) return
+    if (libCourses[libActiveCourse.id] || libCoursePending.current.has(libActiveCourse.id)) return
+    libCoursePending.current.add(libActiveCourse.id)
+    let alive = true
+    fetchJson<VideoCourseFile>(
+      `/library/videos/${libActiveCourse.file}?v=${encodeURIComponent(libManifest.generatedAt)}`,
+    )
+      .then((data) => {
+        if (alive) setLibCourses((prev) => ({ ...prev, [libActiveCourse.id]: data.videos }))
+      })
+      .catch(() => { if (alive) setLibManifestError(true) })
+      .finally(() => libCoursePending.current.delete(libActiveCourse.id))
+    return () => { alive = false }
+  }, [tab, libMode, libManifest, libActiveCourse, libCourses, libManifestError])
+
+  // 搜索视频时补齐其余课程分片
+  React.useEffect(() => {
+    if (tab !== 'library' || libMode !== 'videos' || !libManifest || libManifestError) return
+    if (libQueryTokens.length === 0) return
+    for (const course of libManifest.courses) {
+      if (libCourses[course.id] || libCoursePending.current.has(course.id)) continue
+      libCoursePending.current.add(course.id)
+      void fetchJson<VideoCourseFile>(
+        `/library/videos/${course.file}?v=${encodeURIComponent(libManifest.generatedAt)}`,
+      )
+        .then((data) => setLibCourses((prev) => ({ ...prev, [course.id]: data.videos })))
+        .catch(() => setLibManifestError(true))
+        .finally(() => libCoursePending.current.delete(course.id))
+    }
+  }, [tab, libMode, libManifest, libQueryTokens, libCourses, libManifestError])
+
+  // 电子书分类目录树
+  React.useEffect(() => {
+    if (tab !== 'library' || libMode !== 'books' || !libActiveFolder || libTree || libTreeError) return
+    let alive = true
+    fetchJson<FolderTree>(
+      `/library/${libActiveFolder.file}?v=${encodeURIComponent(libIndex?.generatedAt ?? '2')}`,
+    )
+      .then((data) => { if (alive) setLibTree(data) })
+      .catch(() => { if (alive) setLibTreeError(true) })
+    return () => { alive = false }
+  }, [tab, libMode, libActiveFolder, libTree, libTreeError, libIndex])
+
+  const libNode = libTree ? libNodeAt(libTree.root, libPath) : null
+
+  // 当前目录的文件分片
+  React.useEffect(() => {
+    if (!libTree || !libNode || libNode.f === 0) { setLibDir(null); return }
+    if (libDirError) return
+    let alive = true
+    setLibDir(null)
+    fetchJson<DirPayload>(
+      `/library/${libTree.base}/${libNode.i}.json?v=${encodeURIComponent(libIndex?.generatedAt ?? '2')}`,
+    )
+      .then((data) => { if (alive) setLibDir(data) })
+      .catch(() => { if (alive) setLibDirError(true) })
+    return () => { alive = false }
+  }, [libTree, libNode, libIndex, libDirError])
+
+  React.useEffect(() => { setLibDirLimit(LIB_LIST_LIMIT) }, [libPath, libTree])
+
+  // 电子书搜索：只加载体量最小的当前分类 + 笔记清单
+  React.useEffect(() => {
+    if (tab !== 'library' || libMode !== 'books' || libQueryTokens.length === 0 || !libIndex) return
+    const category = libIndex.categories.find((item) => item.name === libActiveFolder?.name)
+    if (category && libBooks?.category !== category.name && !libBooksError && !libBookPending.current.has(category.name)) {
+      libBookPending.current.add(category.name)
+      setLibBooksError(false)
+      void fetchJson<BooksPayload>(
+        `/library/${category.file}?v=${encodeURIComponent(libIndex.generatedAt ?? '2')}`,
+      )
+        .then((data) => setLibBooks(data))
+        .catch(() => setLibBooksError(true))
+        .finally(() => libBookPending.current.delete(category.name))
+    }
+    if (!libNotebooks && !libNotesPending.current) {
+      libNotesPending.current = true
+      void fetchJson<NotebooksPayload>('/library/notebooks.json')
+        .then((data) => setLibNotebooks(data))
+        .catch(() => { /* 笔记清单可选 */ })
+    }
+  }, [tab, libMode, libQueryTokens, libIndex, libActiveFolder, libBooks, libBooksError, libNotebooks])
+
+  const libVideoResults = React.useMemo(() => {
+    if (!libActiveCourse) return []
+    if (libQueryTokens.length === 0) {
+      return (libCourses[libActiveCourse.id] ?? []).map((video) => ({ course: libActiveCourse, video }))
+    }
+    const out: { course: OpenLibraryCourse; video: OpenLibraryVideo }[] = []
+    for (const course of libCoursesList) {
+      for (const video of libCourses[course.id] ?? []) {
+        if (libMatches(`${video.num} ${video.title} ${course.name} ${course.short ?? ''}`, libQueryTokens)) {
+          out.push({ course, video })
+          if (out.length >= LIB_LIST_LIMIT) break
+        }
+      }
+      if (out.length >= LIB_LIST_LIMIT) break
+    }
+    return out
+  }, [libActiveCourse, libCourses, libCoursesList, libQueryTokens])
+
+  const libVideoLoading = libQueryTokens.length > 0
+    && Boolean(libManifest)
+    && !libManifestError
+    && libCoursesList.some((course) => !libCourses[course.id])
+
+  const libCurrentNode = libTree ? libNodeAt(libTree.root, libPath) : null
+  const libChildDirs = libCurrentNode?.d ?? []
+  const libDirFiles = libDir?.files ?? []
+
+  const libBookCategory = libIndex?.categories.find((item) => item.name === libActiveFolder?.name)
+
+  const libBookResults = React.useMemo(() => {
+    if (libQueryTokens.length === 0) return []
+    const scoped = libActiveFolder?.name
+    const out: { file: LibraryFile; meta: string; kind: 'pdf' | 'notebook' | 'site' }[] = []
+    for (const collection of libBooks?.collections ?? []) {
+      for (const file of collection.files) {
+        if (!libMatches(`${file.t} ${file.p} ${collection.name}`, libQueryTokens)) continue
+        out.push({ file, meta: collection.name, kind: 'pdf' })
+        if (out.length >= LIB_LIST_LIMIT) break
+      }
+      if (out.length >= LIB_LIST_LIMIT) break
+    }
+    for (const file of libNotebooks?.files ?? []) {
+      if (scoped && !file.p.startsWith(`${scoped}/`)) continue
+      if (!libMatches(`${file.t} ${file.p}`, libQueryTokens)) continue
+      out.push({ file, meta: file.p.split('/').slice(1, -1).join('/'), kind: 'notebook' })
+      if (out.length >= LIB_LIST_LIMIT) break
+    }
+    for (const site of libWeb?.sites ?? []) {
+      if (scoped && site.category !== scoped) continue
+      if (!libMatches(`${site.name} ${site.dir}`, libQueryTokens)) continue
+      out.push({
+        file: { t: site.name, p: site.dir, s: site.size, u: site.previewUrl ?? '' },
+        meta: site.category,
+        kind: 'site',
+      })
+      if (out.length >= LIB_LIST_LIMIT) break
+    }
+    return out
+  }, [libQueryTokens, libBooks, libNotebooks, libWeb, libActiveFolder])
+
+  const libSiteResults = React.useMemo(() => {
+    const sites = libWeb?.sites ?? []
+    if (libQueryTokens.length === 0) return sites
+    return sites.filter((site) => libMatches(`${site.name} ${site.category} ${site.dir}`, libQueryTokens))
+  }, [libWeb, libQueryTokens])
+
+  const chooseLibMode = (mode: LibMode) => {
+    setLibMode(mode)
+    setLibraryQuery('')
+  }
+  const chooseLibFolder = (id: string) => {
+    setLibFolder(id)
+    setLibTree(null)
+    setLibTreeError(false)
+    setLibDirError(false)
+    setLibPath([])
+    setLibDir(null)
+    setLibBooks(null)
+    setLibBooksError(false)
+  }
+  const openLibFile = (file: LibraryFile, kind: LibReader['kind']) => {
+    if (!file.u) return
+    setLibReader({ kind, title: file.t, url: file.u, size: file.s })
+  }
 
   const books = React.useMemo<CabinBook[]>(() => {
     if (!posts) return []
@@ -527,6 +877,14 @@ export function ReadingCabin() {
     }, 620)
   }
 
+  // 随机取一条猫猫台词，并避开上一次刚说过的那条。
+  const pickCatLine = (keys: readonly string[]) => {
+    let index = Math.floor(Math.random() * keys.length)
+    if (keys.length > 1 && index === lastCatLine.current) index = (index + 1) % keys.length
+    lastCatLine.current = index
+    return t(keys[index] ?? keys[0] ?? '')
+  }
+
   const petCat = () => {
     const now = Date.now()
     lastActivity.current = now
@@ -539,7 +897,7 @@ export function ReadingCabin() {
       setPurring(false)
       setCatMood('idle')
       setFace('cry')
-      setBubble('; ;')
+      setBubble(pickCatLine(CAT_ANGRY_KEYS))
       buzz([10, 30, 10])
       if (petTimer.current) window.clearTimeout(petTimer.current)
       if (bubbleTimer.current) window.clearTimeout(bubbleTimer.current)
@@ -555,7 +913,7 @@ export function ReadingCabin() {
     setPurring(true)
     setCatMood('purr')
     setPetCount((value) => value + 1)
-    setBubble(CAT_LINES[Math.floor(Math.random() * CAT_LINES.length)] ?? 'purr.')
+    setBubble(pickCatLine(CAT_LINE_KEYS))
     if (bubbleTimer.current) window.clearTimeout(bubbleTimer.current)
     bubbleTimer.current = window.setTimeout(() => setBubble(''), 1900)
     const batch = [0, 1, 2].map(() => {
@@ -726,10 +1084,20 @@ export function ReadingCabin() {
     element.setSelectionRange(caret, caret)
   }
 
+  // 触屏设备不主动聚焦命令输入框；已有焦点时顺手收起软键盘。
+  const focusPromptIfDesktop = () => {
+    if (window.matchMedia?.('(pointer: fine)').matches) {
+      inputRef.current?.focus()
+      return
+    }
+    const active = document.activeElement
+    if (active instanceof HTMLElement && active !== document.body) active.blur()
+  }
+
   const focusPrompt = (event: React.MouseEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement
     if (target.closest('a,button,input,textarea,select')) return
-    inputRef.current?.focus()
+    focusPromptIfDesktop()
   }
 
   // 左右滑动切换面板，像终端软件里滑动切换会话。
@@ -787,7 +1155,6 @@ export function ReadingCabin() {
           '  note [text] ........ scratchpad / append',
           '  weather | time ..... cycle ambience',
           '  lamp | sound ...... toggle the room',
-          '  crt ................ toggle scanlines',
           '  nyan | matrix ...... rainbow cat / digital rain',
           '  sl | cowsay ........ linux classics',
           '  library ............ open the OSCA shelf',
@@ -853,10 +1220,6 @@ export function ReadingCabin() {
       case 'sound':
         void toggleSound()
         say(`ambience ${sound ? 'off' : 'on'}.`)
-        break
-      case 'crt':
-        setCrt((value) => !value)
-        say(`scanlines ${crt ? 'off' : 'on'}.`)
         break
       case 'zen':
       case 'full':
@@ -949,7 +1312,7 @@ export function ReadingCabin() {
         break
       case 'feed': {
         setFish({ id: Date.now(), x: 18 + Math.random() * 64 })
-        setBubble('...?')
+        setBubble(t('cabin.pet.fish'))
         say('dropped a fish on the floor.')
         break
       }
@@ -983,7 +1346,7 @@ export function ReadingCabin() {
       default:
         say(`command not found: ${cmd}`, 'type help to see what lives here.')
     }
-    inputRef.current?.focus()
+    focusPromptIfDesktop()
   }
 
   const onPromptKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
@@ -1077,7 +1440,6 @@ export function ReadingCabin() {
     { group: 'action', label: 'lamp', hint: 'toggle', run: () => runCommand('lamp') },
 
     { group: 'action', label: 'sound', hint: 'toggle', run: () => runCommand('sound') },
-    { group: 'action', label: 'crt', hint: 'toggle scanlines', run: () => runCommand('crt') },
     { group: 'action', label: 'zen', hint: 'focus mode', run: () => runCommand('zen') },
     { group: 'action', label: 'reset', hint: 'reset view', run: () => runCommand('reset') },
     ...books.map((book, index) => ({
@@ -1095,23 +1457,12 @@ export function ReadingCabin() {
     ? paletteEntries.filter((entry) => `${entry.group} ${entry.label} ${entry.hint}`.toLowerCase().includes(paletteQuery.trim().toLowerCase()))
     : paletteEntries
   const activePaletteIndex = Math.min(paletteIndex, Math.max(0, paletteMatches.length - 1))
-  const libraryCourse = OPEN_LIBRARY.courses.find((course) => course.id === libraryCourseId) ?? OPEN_LIBRARY.courses[0]
-  const libraryQueryNorm = libraryQuery.trim().toLowerCase()
-  const libraryResults = libraryQueryNorm
-    ? OPEN_LIBRARY.courses.flatMap((course) =>
-        course.videos
-          .filter((video) => `${video.num} ${video.title} ${course.name} ${course.short ?? ''}`.toLowerCase().includes(libraryQueryNorm))
-          .map((video) => ({ course, video })),
-      ).slice(0, 200)
-    : libraryCourse
-      ? libraryCourse.videos.map((video) => ({ course: libraryCourse, video }))
-      : []
 
   const closePalette = () => {
     setPaletteOpen(false)
     setPaletteQuery('')
     setPaletteIndex(0)
-    window.setTimeout(() => inputRef.current?.focus(), 40)
+    window.setTimeout(() => focusPromptIfDesktop(), 40)
   }
 
   const choosePalette = (entry: PaletteEntry) => {
@@ -1141,7 +1492,7 @@ export function ReadingCabin() {
   }
 
   return (
-    <div className={`cabin-page cabin-tui phase-${phase}${lamp ? '' : ' lamp-off'}${crt ? '' : ' crt-off'}${zen ? ' zen' : ''}${debug ? ' debug' : ''}${nyan ? ' nyan-on' : ''}${pulse ? ' is-pulse' : ''}${paletteOpen ? ' palette-open' : ''}`}>
+    <div className={`cabin-page cabin-tui phase-${phase}${lamp ? '' : ' lamp-off'}${zen ? ' zen' : ''}${debug ? ' debug' : ''}${nyan ? ' nyan-on' : ''}${pulse ? ' is-pulse' : ''}${paletteOpen ? ' palette-open' : ''}`}>
       <header className="cabin-head">
         <div>
           <span className="cabin-badge"><Sparkles size={12} />{t('cabin.badge')}</span>
@@ -1189,7 +1540,7 @@ export function ReadingCabin() {
               role="tab"
               aria-selected={tab === item}
               className={`cabin-term-tab${tab === item ? ' is-active' : ''}`}
-              onClick={() => { setTab(item); inputRef.current?.focus() }}
+              onClick={() => { setTab(item); focusPromptIfDesktop() }}
             >
               <span className="cabin-term-tab-index">{index}</span>
               {t(`cabin.tui.${item}`)}
@@ -1225,18 +1576,18 @@ export function ReadingCabin() {
                 <button
                   type="button"
                   className={`cabin-rail-item${tab === 'library' ? ' is-active' : ''}`}
-                  onClick={() => { setTab('library'); inputRef.current?.focus() }}
+                  onClick={() => { setTab('library'); focusPromptIfDesktop() }}
                 >
                   <span className="cabin-rail-glyph">▸</span>
                   <span className="cabin-rail-name">library/</span>
-                  <span className="cabin-rail-count">{OPEN_LIBRARY.stats.videos}</span>
+                  <span className="cabin-rail-count">{libManifest?.stats.videos ?? 0}</span>
                 </button>
                 {books.map((book, index) => (
                   <button
                     key={book.id}
                     type="button"
                     className={`cabin-rail-item${tab === 'books' && index === selectedIndex ? ' is-active' : ''}`}
-                    onClick={() => { setSelected(index); setTab('books'); inputRef.current?.focus() }}
+                    onClick={() => { setSelected(index); setTab('books'); focusPromptIfDesktop() }}
                   >
                     <span className="cabin-rail-glyph" style={{ color: `hsl(${book.hue} 62% 64%)` }}>▸</span>
                     <span className="cabin-rail-name">{book.name}</span>
@@ -1336,7 +1687,7 @@ export function ReadingCabin() {
                           key={book.id}
                           type="button"
                           className={`cabin-book-row${index === selectedIndex ? ' is-active' : ''}`}
-                          onClick={() => { setSelected(index); inputRef.current?.focus() }}
+                          onClick={() => { setSelected(index); focusPromptIfDesktop() }}
                         >
                           <span className="cabin-book-idx">{String(index + 1).padStart(2, '0')}</span>
                           <span className="cabin-book-dot" style={{ background: `hsl(${book.hue} 62% 60%)` }} />
@@ -1393,65 +1744,423 @@ export function ReadingCabin() {
                   <div className="cabin-pane-head">
                     <span className="cabin-pane-path">~/cabin/library</span>
                     <span className="cabin-pane-meta">
-                      {OPEN_LIBRARY.stats.courses} 门课 · {OPEN_LIBRARY.stats.videos} 集 · {OPEN_LIBRARY.stats.sizeLabel}
+                      {libMode === 'videos'
+                        ? libManifest
+                          ? t('lib.stats', {
+                            courses: libManifest.stats.courses,
+                            videos: libManifest.stats.videos,
+                            size: libManifest.stats.sizeLabel,
+                          })
+                          : t('lib.books.loading')
+                        : libMode === 'books'
+                          ? libIndex
+                            ? t('lib.stats.more', {
+                              pdfs: libIndex.totals.pdfs,
+                              size: libIndex.totals.pdfSizeLabel,
+                              sites: libIndex.totals.webSites,
+                              notes: libIndex.totals.notebooks,
+                            })
+                            : t('lib.books.loading')
+                          : libIndex
+                            ? t('lib.sites.sub', {
+                              n: libIndex.totals.webSites,
+                              pages: libIndex.totals.webPages,
+                            })
+                            : t('lib.books.loading')}
                     </span>
                   </div>
+
+                  <div className="cabin-lib-modes" role="tablist" aria-label={t('cabin.toolbar')}>
+                    {(['videos', 'books', 'sites'] as LibMode[]).map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        role="tab"
+                        aria-selected={libMode === mode}
+                        className={libMode === mode ? 'is-active' : ''}
+                        onClick={() => chooseLibMode(mode)}
+                      >
+                        <span aria-hidden="true">[</span>
+                        {t(`lib.tab.${mode}`)}
+                        <span aria-hidden="true">]</span>
+                      </button>
+                    ))}
+                    <span className="cabin-lib-mode-fill" />
+                    <span className="cabin-library-static">{t('cabin.tui.library.static')}</span>
+                  </div>
+
                   <div className="cabin-library-toolbar">
                     <input
                       value={libraryQuery}
                       onChange={(event) => setLibraryQuery(event.target.value)}
-                      placeholder={t('cabin.tui.library.search')}
+                      placeholder={libMode === 'videos'
+                        ? t('lib.search')
+                        : libMode === 'books'
+                          ? t('lib.books.search')
+                          : t('lib.sites.search')}
                       aria-label={t('cabin.tui.library.search')}
                       autoComplete="off"
                       spellCheck={false}
                     />
-                    <select
-                      value={libraryCourseId}
-                      onChange={(event) => { setLibraryCourseId(event.target.value); setLibraryQuery('') }}
-                      aria-label={t('cabin.tui.library.course')}
-                    >
-                      {OPEN_LIBRARY.courses.map((course) => (
-                        <option key={course.id} value={course.id}>
-                          {course.short ?? course.name} ({course.videos.length})
-                        </option>
-                      ))}
-                    </select>
-                    <span className="cabin-library-static">{t('cabin.tui.library.static')}</span>
-                  </div>
-                  {!libraryQueryNorm && libraryCourse?.materials && libraryCourse.materials.length > 0 && (
-                    <div className="cabin-library-materials">
-                      <span className="cabin-library-materials-label">{t('cabin.tui.library.materials')}</span>
-                      {libraryCourse.materials.map((material) => (
-                        <a key={material.url} href={material.url} target="_blank" rel="noreferrer">
-                          <Download size={10} /> {material.title}
-                        </a>
-                      ))}
-                    </div>
-                  )}
-                  <div className="cabin-library-body">
-                    <ul className="cabin-library-list">
-                      {libraryResults.map(({ course, video }) => (
-                        <li key={`${course.id}-${video.num}`}>
-                          <button type="button" className="cabin-library-row" onClick={() => setLibraryVideo({ course, video })}>
-                            <span className="cabin-library-num">{video.num}</span>
-                            <span className="cabin-library-main">
-                              <span className="cabin-library-title">{video.title}</span>
-                              <span className="cabin-library-meta">
-                                {libraryQueryNorm ? `${course.short ?? course.name} · ` : ''}
-                                {video.vtt ? 'VTT 字幕' : (video.filename ?? '')}
-                              </span>
-                            </span>
-                            <span className="cabin-library-size">{video.size ?? ''}</span>
-                            <span className="cabin-library-play"><Play size={11} /> {t('cabin.tui.library.play')}</span>
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                    {libraryResults.length === 0 && <p className="cabin-pane-empty">{t('cabin.tui.library.empty')}</p>}
-                    {libraryQueryNorm && libraryResults.length >= 200 && (
-                      <p className="cabin-library-limit">{t('cabin.tui.library.limit')}</p>
+                    {libMode === 'videos' && (
+                      <select
+                        value={libActiveCourse?.id ?? ''}
+                        onChange={(event) => { setLibraryCourseId(event.target.value); setLibraryQuery('') }}
+                        aria-label={t('cabin.tui.library.course')}
+                      >
+                        {libCoursesList.map((course) => (
+                          <option key={course.id} value={course.id}>
+                            {course.short ?? course.name} ({course.videoCount})
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    {libMode === 'books' && (
+                      <select
+                        value={libActiveFolder ? String(libActiveFolder.id) : ''}
+                        onChange={(event) => chooseLibFolder(event.target.value)}
+                        aria-label={t('lib.category')}
+                      >
+                        {libFolders.map((folder) => (
+                          <option key={folder.id} value={folder.id}>
+                            {folder.name} ({folder.count})
+                          </option>
+                        ))}
+                      </select>
                     )}
                   </div>
+
+                  {libMode === 'videos' && (
+                    <div className="cabin-library-body">
+                      {!libManifest && !libManifestError && (
+                        <p className="cabin-pane-empty is-loading">
+                          <span className="cabin-braille" aria-hidden="true">{SPIN_FRAMES[spinFrame]}</span> {t('lib.books.loading')}
+                        </p>
+                      )}
+                      {libManifestError && !libManifest && (
+                        <p className="cabin-pane-empty">
+                          {t('lib.books.fail')}{' '}
+                          <button
+                            type="button"
+                            className="cabin-term-link"
+                            onClick={() => { setLibManifestError(false); setLibRetry((n) => n + 1) }}
+                          >{t('lib.retry')}</button>
+                        </p>
+                      )}
+                      {libManifest && libQueryTokens.length > 0 && libVideoLoading && (
+                        <p className="cabin-library-limit">{t('lib.search.global')}</p>
+                      )}
+                      {libManifest && libManifestError && (
+                        <p className="cabin-library-limit">
+                          {t('lib.search.partial')}{' '}
+                          <button
+                            type="button"
+                            className="cabin-term-link"
+                            onClick={() => setLibManifestError(false)}
+                          >{t('lib.retry')}</button>
+                        </p>
+                      )}
+                      <ul className="cabin-library-list">
+                        {libVideoResults.map(({ course, video }) => (
+                          <li key={`${course.id}-${video.num}`}>
+                            <button type="button" className="cabin-library-row" onClick={() => setLibraryVideo({ course, video })}>
+                              <span className="cabin-library-num">{video.num}</span>
+                              <span className="cabin-library-main">
+                                <span className="cabin-library-title">{video.title}</span>
+                                <span className="cabin-library-meta">
+                                  {libQueryTokens.length > 0 ? `${course.short ?? course.name} · ` : ''}
+                                  {video.vtt ? 'VTT' : (video.filename ?? '')}
+                                </span>
+                              </span>
+                              <span className="cabin-library-size">{video.size ?? ''}</span>
+                              <span className="cabin-library-play"><Play size={11} /> {t('cabin.tui.library.play')}</span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                      {libManifest && !libVideoLoading && libVideoResults.length === 0 && (
+                        <p className="cabin-pane-empty">{libQueryTokens.length > 0 ? t('lib.empty') : t('cabin.tui.library.empty')}</p>
+                      )}
+                      {libVideoResults.length >= LIB_LIST_LIMIT && (
+                        <p className="cabin-library-limit">{t('lib.limit')}</p>
+                      )}
+                    </div>
+                  )}
+
+                  {libMode === 'books' && (
+                    <>
+                      <nav className="cabin-lib-crumbs" aria-label={t('lib.books.category')}>
+                        <button
+                          type="button"
+                          className={libPath.length === 0 ? 'is-active' : ''}
+                          onClick={() => setLibPath([])}
+                        >
+                          <Folder size={10} />
+                          <span>{libActiveFolder?.name ?? 'library'}</span>
+                        </button>
+                        {libPath.map((name, index) => (
+                          <React.Fragment key={`${name}-${index}`}>
+                            <ChevronRight size={9} className="cabin-lib-crumb-sep" />
+                            <button
+                              type="button"
+                              className={index === libPath.length - 1 ? 'is-active' : ''}
+                              onClick={() => setLibPath(libPath.slice(0, index + 1))}
+                            >
+                              <span>{name}</span>
+                            </button>
+                          </React.Fragment>
+                        ))}
+                      </nav>
+                      <div className="cabin-library-body">
+                        {!libIndex && !libIndexError && (
+                          <p className="cabin-pane-empty is-loading">
+                            <span className="cabin-braille" aria-hidden="true">{SPIN_FRAMES[spinFrame]}</span> {t('lib.books.loading')}
+                          </p>
+                        )}
+                        {libIndexError && !libIndex && (
+                          <p className="cabin-pane-empty">
+                            {t('lib.books.fail')}{' '}
+                            <button
+                              type="button"
+                              className="cabin-term-link"
+                              onClick={() => { setLibIndexError(false); setLibRetry((n) => n + 1) }}
+                            >{t('lib.retry')}</button>
+                          </p>
+                        )}
+
+                        {libIndex && libQueryTokens.length > 0 && (
+                          <>
+                            {libBookResults.length === 0 && !libBooks && libBookCategory && !libBooksError && (
+                              <p className="cabin-library-limit">{t('lib.search.global')}</p>
+                            )}
+                            {libBooksError && (
+                              <p className="cabin-library-limit">
+                                {t('lib.search.partial')}{' '}
+                                <button
+                                  type="button"
+                                  className="cabin-term-link"
+                                  onClick={() => setLibBooksError(false)}
+                                >{t('lib.retry')}</button>
+                              </p>
+                            )}
+                            <ul className="cabin-library-list">
+                              {libBookResults.map(({ file, meta, kind }) => (
+                                <li key={`${kind}-${file.p}`}>
+                                  <button
+                                    type="button"
+                                    className={`cabin-library-row${file.u ? '' : ' is-muted'}`}
+                                    disabled={!file.u}
+                                    onClick={() => openLibFile(file, kind)}
+                                  >
+                                    <span className="cabin-library-num">
+                                      {kind === 'pdf' ? <FileText size={12} /> : kind === 'notebook' ? <BookOpen size={12} /> : <Globe2 size={12} />}
+                                    </span>
+                                    <span className="cabin-library-main">
+                                      <span className="cabin-library-title">{file.t}</span>
+                                      <span className="cabin-library-meta">{meta}</span>
+                                    </span>
+                                    <span className="cabin-library-size">{file.s ? formatBytes(file.s) : ''}</span>
+                                    <span className="cabin-library-play">
+                                      {kind === 'site' ? <ArrowUpRight size={11} /> : <BookOpen size={11} />}
+                                      {kind === 'site' ? t('lib.reader.newtab') : t('cabin.tui.library.open')}
+                                    </span>
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                            {libBookResults.length === 0 && !(libBookCategory && !libBooks && !libBooksError) && (
+                              <p className="cabin-pane-empty">{t('lib.books.empty')}</p>
+                            )}
+                            {libBookResults.length >= LIB_LIST_LIMIT && (
+                              <p className="cabin-library-limit">{t('lib.limit')}</p>
+                            )}
+                          </>
+                        )}
+
+                        {libIndex && libQueryTokens.length === 0 && (
+                          <>
+                            {libTreeError && !libTree && (
+                              <p className="cabin-pane-empty">
+                                {t('lib.books.fail')}{' '}
+                                <button
+                                  type="button"
+                                  className="cabin-term-link"
+                                  onClick={() => { setLibTreeError(false); setLibTree(null) }}
+                                >{t('lib.retry')}</button>
+                              </p>
+                            )}
+                            {!libTree && !libTreeError && (
+                              <p className="cabin-pane-empty is-loading">
+                                <span className="cabin-braille" aria-hidden="true">{SPIN_FRAMES[spinFrame]}</span> {t('lib.books.loading')}
+                              </p>
+                            )}
+                            {libTree && libCurrentNode && (
+                              <>
+                                {libCurrentNode.site && (
+                                  <ul className="cabin-library-list">
+                                    <li>
+                                      <button
+                                        type="button"
+                                        className={`cabin-library-row${libCurrentNode.site.previewUrl ? '' : ' is-muted'}`}
+                                        disabled={!libCurrentNode.site.previewUrl}
+                                        onClick={() => {
+                                          const site = libCurrentNode.site
+                                          if (site?.previewUrl) {
+                                            setLibReader({ kind: 'site', title: site.name, url: site.previewUrl })
+                                          }
+                                        }}
+                                      >
+                                        <span className="cabin-library-num"><Globe2 size={12} /></span>
+                                        <span className="cabin-library-main">
+                                          <span className="cabin-library-title">{libCurrentNode.site.name}</span>
+                                          <span className="cabin-library-meta">
+                                            {t('lib.folder.site')} · {t('lib.sites.pages', { n: libCurrentNode.site.pages })}
+                                          </span>
+                                        </span>
+                                        <span className="cabin-library-size">{libCurrentNode.site.sizeLabel ?? ''}</span>
+                                        <span className="cabin-library-play"><ArrowUpRight size={11} /> {t('lib.reader.newtab')}</span>
+                                      </button>
+                                    </li>
+                                  </ul>
+                                )}
+
+                                {libChildDirs.length > 0 && (
+                                  <ul className="cabin-library-list">
+                                    {libChildDirs.map((dir) => (
+                                      <li key={dir.i}>
+                                        <button
+                                          type="button"
+                                          className="cabin-library-row"
+                                          onClick={() => setLibPath((prev) => [...prev, dir.n])}
+                                        >
+                                          <span className="cabin-library-num"><Folder size={12} /></span>
+                                          <span className="cabin-library-main">
+                                            <span className="cabin-library-title">{dir.n}</span>
+                                            <span className="cabin-library-meta">{t('lib.folder.items', { n: dir.c })}</span>
+                                          </span>
+                                          <span className="cabin-library-size">{dir.s ? formatBytes(dir.s) : ''}</span>
+                                          <span className="cabin-library-play"><ChevronRight size={11} /> cd</span>
+                                        </button>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                )}
+
+                                {libCurrentNode.f > 0 && (
+                                  libDirError ? (
+                                    <p className="cabin-pane-empty">
+                                      {t('lib.books.fail')}{' '}
+                                      <button
+                                        type="button"
+                                        className="cabin-term-link"
+                                        onClick={() => { setLibDirError(false); setLibDir(null) }}
+                                      >{t('lib.retry')}</button>
+                                    </p>
+                                  ) : !libDir ? (
+                                    <p className="cabin-pane-empty is-loading">
+                                      <span className="cabin-braille" aria-hidden="true">{SPIN_FRAMES[spinFrame]}</span> {t('lib.books.loading')}
+                                    </p>
+                                  ) : (
+                                    <>
+                                      <ul className="cabin-library-list">
+                                        {libDirFiles.slice(0, libDirLimit).map((file) => (
+                                          <li key={file.p}>
+                                            <button
+                                              type="button"
+                                              className="cabin-library-row"
+                                              onClick={() => openLibFile(file, file.k === 'notebook' ? 'notebook' : 'pdf')}
+                                            >
+                                              <span className="cabin-library-num">
+                                                {file.k === 'notebook' ? <BookOpen size={12} /> : <FileText size={12} />}
+                                              </span>
+                                              <span className="cabin-library-main">
+                                                <span className="cabin-library-title">{file.t}</span>
+                                                <span className="cabin-library-meta">{file.p.split('/').slice(-2).join('/')}</span>
+                                              </span>
+                                              <span className="cabin-library-size">{file.s ? formatBytes(file.s) : ''}</span>
+                                              <span className="cabin-library-play">
+                                                <BookOpen size={11} />
+                                                {t('cabin.tui.library.open')}
+                                              </span>
+                                            </button>
+                                          </li>
+                                        ))}
+                                      </ul>
+                                      {libDirFiles.length > libDirLimit && (
+                                        <button
+                                          type="button"
+                                          className="cabin-library-limit is-action"
+                                          onClick={() => setLibDirLimit((n) => n + LIB_LIST_LIMIT)}
+                                        >
+                                          {t('lib.books.more', { n: libDirFiles.length - libDirLimit })}
+                                        </button>
+                                      )}
+                                    </>
+                                  )
+                                )}
+
+                                {!libCurrentNode.site && libChildDirs.length === 0 && libCurrentNode.f === 0 && (
+                                  <p className="cabin-pane-empty">{t('lib.folder.empty')}</p>
+                                )}
+                              </>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </>
+                  )}
+
+                  {libMode === 'sites' && (
+                    <div className="cabin-library-body">
+                      {!libWeb && !libWebError && (
+                        <p className="cabin-pane-empty is-loading">
+                          <span className="cabin-braille" aria-hidden="true">{SPIN_FRAMES[spinFrame]}</span> {t('lib.books.loading')}
+                        </p>
+                      )}
+                      {libWebError && !libWeb && (
+                        <p className="cabin-pane-empty">
+                          {t('lib.books.fail')}{' '}
+                          <button
+                            type="button"
+                            className="cabin-term-link"
+                            onClick={() => { setLibWebError(false); setLibRetry((n) => n + 1) }}
+                          >{t('lib.retry')}</button>
+                        </p>
+                      )}
+                      {libWeb && libSiteResults.length === 0 && (
+                        <p className="cabin-pane-empty">{t('lib.sites.empty')}</p>
+                      )}
+                      <ul className="cabin-library-list">
+                        {libSiteResults.map((site) => (
+                          <li key={site.dir}>
+                            <button
+                              type="button"
+                              className={`cabin-library-row${site.previewUrl ? '' : ' is-muted'}`}
+                              disabled={!site.previewUrl}
+                              onClick={() => {
+                                if (site.previewUrl) {
+                                  setLibReader({ kind: 'site', title: site.name, url: site.previewUrl })
+                                }
+                              }}
+                            >
+                              <span className="cabin-library-num"><Globe2 size={12} /></span>
+                              <span className="cabin-library-main">
+                                <span className="cabin-library-title">{site.name}</span>
+                                <span className="cabin-library-meta">
+                                  {site.category}
+                                  {site.previewUrl ? '' : ` · ${t('lib.sites.pending')}`}
+                                </span>
+                              </span>
+                              <span className="cabin-library-size">
+                                {t('lib.sites.pages', { n: site.pages })} · {site.sizeLabel}
+                              </span>
+                              <span className="cabin-library-play"><ArrowUpRight size={11} /> web</span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1608,7 +2317,7 @@ export function ReadingCabin() {
               <button
                 key={command}
                 type="button"
-                onClick={() => { runCommand(command); inputRef.current?.focus() }}
+                onClick={() => { runCommand(command); focusPromptIfDesktop() }}
               >
                 {command}
               </button>
@@ -1686,7 +2395,6 @@ export function ReadingCabin() {
 
         {train && <pre className="cabin-train" aria-hidden="true">{TRAIN}</pre>}
 
-        <span className="cabin-scanline" aria-hidden="true" />
         {glitch && <span className="cabin-glitch" aria-hidden="true" />}
 
         {debug && (
@@ -1702,7 +2410,7 @@ export function ReadingCabin() {
               <div><dt>cat</dt><dd>{activeMood} @ {Math.round(catX)}%</dd></div>
 
               <div><dt>mod</dt><dd>{stickyMod}</dd></div>
-              <div><dt>crt</dt><dd>{crt ? 'on' : 'off'} · zen {zen ? 'on' : 'off'}</dd></div>
+              <div><dt>zen</dt><dd>{zen ? 'on' : 'off'}</dd></div>
               <div><dt>palette</dt><dd>{paletteMatches.length} items</dd></div>
             </dl>
           </div>
@@ -1741,6 +2449,47 @@ export function ReadingCabin() {
                 <a href={libraryVideo.video.url} target="_blank" rel="noreferrer">
                   {t('cabin.tui.library.direct')} <ArrowUpRight size={10} />
                 </a>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {libReader && (
+          <div className="cabin-video-backdrop" onClick={() => setLibReader(null)} role="presentation">
+            <div
+              className="cabin-video cabin-reader"
+              role="dialog"
+              aria-modal="true"
+              aria-label={libReader.title}
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="cabin-video-head">
+                <span>{libReader.title}</span>
+                <span className="cabin-reader-actions">
+                  {libReader.kind !== 'site' && (
+                    <a href={libReader.url} download target="_blank" rel="noreferrer" className="cabin-reader-link" title={t('lib.download')}>
+                      <Download size={11} />
+                      <span className="cabin-reader-label">{t('lib.download')}</span>
+                    </a>
+                  )}
+                  <a href={libReader.url} target="_blank" rel="noreferrer" className="cabin-reader-link" title={t('lib.reader.newtab')}>
+                    <ArrowUpRight size={11} />
+                    <span className="cabin-reader-label">{t('lib.reader.newtab')}</span>
+                  </a>
+                  <button type="button" onClick={() => setLibReader(null)} aria-label={t('lib.reader.close')}>×</button>
+                </span>
+              </div>
+              <div className="cabin-reader-body">
+                {libReader.kind === 'pdf' ? (
+                  <PdfViewer url={libReader.url} filename={libReader.title} size={libReader.size} />
+                ) : (
+                  <iframe
+                    src={libReader.url}
+                    title={libReader.title}
+                    loading="lazy"
+                    sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads"
+                  />
+                )}
               </div>
             </div>
           </div>
@@ -1801,7 +2550,7 @@ export function ReadingCabin() {
               className={`cabin-pet-cat mood-${activeMood}`}
               style={{ left: `${catX}%` }}
               onClick={petCat}
-              onDoubleClick={() => { setTab('pet'); inputRef.current?.focus() }}
+              onDoubleClick={() => { setTab('pet'); focusPromptIfDesktop() }}
               onMouseEnter={() => { if (!purring && face !== 'cry' && face !== 'sad') setFace('owo') }}
               onMouseLeave={() => { if (face === 'owo') setFace(null) }}
               aria-label={t('cabin.cat')}
@@ -1819,8 +2568,6 @@ export function ReadingCabin() {
             </button>
           </div>
         )}
-
-        <div className="cabin-term-crt" aria-hidden="true" />
       </div>
 
       <p className="cabin-footnote">

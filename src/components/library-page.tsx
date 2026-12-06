@@ -166,6 +166,8 @@ export function LibraryPage() {
   const [query, setQuery] = React.useState('')
   const [courseId, setCourseId] = React.useState('')
   const [playing, setPlaying] = React.useState<{ course: OpenLibraryCourse; video: OpenLibraryVideo } | null>(null)
+  // 由「下一集 / 自动连播」触发时，新一集自动开始播放
+  const [autoPlayNext, setAutoPlayNext] = React.useState(false)
 
   // 目录（挂载后预取一次）
   const [index, setIndex] = React.useState<LibraryIndex | null>(null)
@@ -774,7 +776,7 @@ export function LibraryPage() {
                 <ul className="lib-videos">
                   {results.map(({ course, video }) => (
                     <li key={`${course.id}-${video.num}`}>
-                      <button type="button" className="les-row lib-video-row" onClick={() => setPlaying({ course, video })}>
+                      <button type="button" className="les-row lib-video-row" onClick={() => { setAutoPlayNext(false); setPlaying({ course, video }) }}>
                         <span className="les-row-main">
                           <span className="les-row-title">{video.num}</span>
                           <span className="les-row-hint">
@@ -1228,8 +1230,9 @@ export function LibraryPage() {
               vtt={playing.video.vtt}
               title={playing.video.title}
               onClose={() => setPlaying(null)}
-              onNext={nextVideo ? () => setPlaying({ course: playing.course, video: nextVideo }) : undefined}
+              onNext={nextVideo ? () => { setAutoPlayNext(true); setPlaying({ course: playing.course, video: nextVideo }) } : undefined}
               nextTitle={nextVideo?.title}
+              autoPlay={autoPlayNext}
             />
             <div className="lib-video-foot">
               <span>{playing.video.title}</span>

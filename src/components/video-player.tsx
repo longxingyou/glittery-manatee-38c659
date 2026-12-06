@@ -4,6 +4,7 @@ import {
   Check,
   Loader2,
   Maximize,
+  Maximize2,
   Minimize,
   Pause,
   PictureInPicture2,
@@ -88,6 +89,7 @@ type VideoPref = {
   ccBg?: CaptionBg
   ccColor?: CaptionColor
   loop?: boolean
+  autoNext?: boolean
 }
 
 function readPref(): VideoPref {
@@ -177,6 +179,7 @@ export function LibraryVideoPlayer({
   onClose,
   onNext,
   nextTitle,
+  autoPlay = false,
 }: {
   src: string
   vtt?: string
@@ -184,6 +187,7 @@ export function LibraryVideoPlayer({
   onClose: () => void
   onNext?: () => void
   nextTitle?: string
+  autoPlay?: boolean
 }) {
   const t = useT()
   const shellRef = React.useRef<HTMLDivElement>(null)
@@ -255,6 +259,9 @@ export function LibraryVideoPlayer({
   const [ccColor, setCcColor] = React.useState<CaptionColor>('white')
   const [boostActive, setBoostActive] = React.useState(false)
   const [loop, setLoop] = React.useState(false)
+  const [autoNext, setAutoNext] = React.useState(false)
+  const [nextCountdown, setNextCountdown] = React.useState<number | null>(null)
+  const [theater, setTheater] = React.useState(false)
   const [slowLoad, setSlowLoad] = React.useState(false)
   const [announcement, setAnnouncement] = React.useState('')
   const [tapFlash, setTapFlash] = React.useState<{ side: 'back' | 'forward'; id: number } | null>(null)
@@ -294,6 +301,7 @@ export function LibraryVideoPlayer({
     if (pref.ccBg && CC_BGS.includes(pref.ccBg)) setCcBg(pref.ccBg)
     if (pref.ccColor && CC_COLORS.includes(pref.ccColor)) setCcColor(pref.ccColor)
     if (pref.loop) setLoop(true)
+    if (pref.autoNext) setAutoNext(true)
     setVolume(video.volume)
     setMuted(video.muted)
     setRate(video.playbackRate)
@@ -383,6 +391,13 @@ export function LibraryVideoPlayer({
     const timer = window.setTimeout(() => setTapFlash(null), 700)
     return () => window.clearTimeout(timer)
   }, [tapFlash])
+
+  // 自动连播 / 下一集：拿到元数据后尝试自动播放（浏览器策略可能拦截，拦截时保留大播放键）
+  React.useEffect(() => {
+    if (!autoPlay || !videoReady) return
+    const video = videoRef.current
+    if (video && video.paused) void video.play().catch(() => {})
+  }, [autoPlay, videoReady])
 
   // 元数据迟迟不来时给出「仍在加载 / 重试」，避免一直转圈没有出口
   React.useEffect(() => {
@@ -1004,6 +1019,44 @@ export function LibraryVideoPlayer({
     if (videoRef.current) videoRef.current.loop = loop
   }, [loop, videoReady])
 
+  // 自动播放下一集（央视播放器同款）：播完倒计时 5 秒后切换
+  const toggleAutoNext = () => {
+    const next = !autoNext
+    setAutoNext(next)
+    writePref({ autoNext: next })
+    announce(next ? t('video.autoNextOn') : t('video.autoNextOff'))
+    revealChrome()
+  }
+
+  const onNextRef = React.useRef(onNext)
+  onNextRef.current = onNext
+
+  const handleEnded = () => {
+    clearPosition(src)
+    setPlaying(false)
+    syncFromVideo()
+    if (autoNext && onNextRef.current) setNextCountdown(5)
+  }
+
+  React.useEffect(() => {
+    if (nextCountdown == null) return
+    if (nextCountdown <= 0) {
+      setNextCountdown(null)
+      onNextRef.current?.()
+      return
+    }
+    const timer = window.setTimeout(() => {
+      setNextCountdown((n) => (n == null ? null : n - 1))
+    }, 1000)
+    return () => window.clearTimeout(timer)
+  }, [nextCountdown])
+
+  const toggleTheater = () => {
+    setTheater((value) => !value)
+    setMenuOpen(false)
+    revealChrome()
+  }
+
   // 手机长按 2 倍速（YouTube 触屏同款）：播放中长按临时加速，松开恢复
   const clearLongPress = () => {
     if (longPressTimerRef.current) {
@@ -1204,6 +1257,10 @@ export function LibraryVideoPlayer({
         setMenuOpen(false)
         return
       }
+      if (theater) {
+        setTheater(false)
+        return
+      }
       void close()
       return
     }
@@ -1265,7 +1322,7 @@ export function LibraryVideoPlayer({
   return (
     <div
       ref={shellRef}
-      className={`sg-video${expanded ? ' is-expanded' : ''}`}
+      className={`sg-video${expanded ? ' is-expanded' : ''}${theater ? ' is-theater' : ''}`}
       data-cc-size={ccSize}
       data-cc-bg={ccBg}
       data-cc-color={ccColor}
@@ -1297,9 +1354,9 @@ export function LibraryVideoPlayer({
             'x5-video-player-type': 'h5',
             'x5-video-player-fullscreen': 'false',
           }}
-          onPlay={syncFromVideo}
+          onPlay={() => { setNextCountdown(null); syncFromVideo() }}
           onPause={syncFromVideo}
-          onEnded={() => { clearPosition(src); setPlaying(false); syncFromVideo() }}
+          onEnded={handleEnded}
           onTimeUpdate={syncFromVideo}
           onLoadedMetadata={handleMetadata}
           onLoadedData={handleMetadata}
@@ -1365,6 +1422,17 @@ export function LibraryVideoPlayer({
           <div className="sg-video-slow" role="status">
             <span>{t('video.slow')}</span>
             <button type="button" onClick={retryPlayback}>{t('video.retry')}</button>
+          </div>
+        )}
+
+        {nextCountdown != null && onNext && !failed && (
+          <div className="sg-video-next" role="dialog" aria-label={t('video.autoNext')}>
+            <p>{t('video.nextIn', { n: nextCountdown })}</p>
+            {nextTitle && <strong>{nextTitle}</strong>}
+            <div className="sg-video-next-actions">
+              <button type="button" onClick={() => { setNextCountdown(null); onNext() }}>{t('video.nextNow')}</button>
+              <button type="button" onClick={() => setNextCountdown(null)}>{t('video.nextCancel')}</button>
+            </div>
           </div>
         )}
 
@@ -1554,6 +1622,18 @@ export function LibraryVideoPlayer({
                       <span>{t('video.loop')}</span>
                       {loop && <Check size={13} />}
                     </button>
+                    {onNext && (
+                      <button
+                        type="button"
+                        role="menuitemcheckbox"
+                        aria-checked={autoNext}
+                        className={autoNext ? 'is-active' : ''}
+                        onClick={toggleAutoNext}
+                      >
+                        <span>{t('video.autoNext')}</span>
+                        {autoNext && <Check size={13} />}
+                      </button>
+                    )}
                     {Boolean(vtt) && (
                       <>
                         <span className="sg-video-menu-title">{t('video.captionSize')}</span>
@@ -1625,6 +1705,18 @@ export function LibraryVideoPlayer({
                   title={t('video.pip')}
                 >
                   <PictureInPicture2 size={18} />
+                </button>
+              )}
+
+              {!useCanvas && (
+                <button
+                  type="button"
+                  className={`sg-video-btn${theater ? ' is-on' : ''}`}
+                  onClick={toggleTheater}
+                  aria-label={theater ? t('video.exitTheater') : t('video.theater')}
+                  title={theater ? t('video.exitTheater') : t('video.theater')}
+                >
+                  <Maximize2 size={18} />
                 </button>
               )}
 

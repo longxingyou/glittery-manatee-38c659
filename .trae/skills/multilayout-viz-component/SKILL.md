@@ -5,6 +5,8 @@ description: Build multi-layout interactive visualisations like the periodic tab
 
 # Multi-layout visual component
 
+> 最后核对：2026-12-06（deploy 走 pnpm run deploy + check:public）。
+
 Reference implementation: `src/components/periodic-table.tsx` + `.ru-pt*` rules in `src/styles.css`.
 It ships four layouts (standard 18-column, Janet left-step 32-column, Mendeleev short 8-group, polar spiral)
 and is the template for any "same data, several arrangements" widget.
@@ -92,22 +94,23 @@ When a toolkit tab graduates to its own page:
 
 1. Register a lazy route in `src/router.tsx` inside the `hasPath` guard.
 2. Add the sidebar entry in `src/components/site-shell.tsx` with an active-state check.
-3. Delete the old tab: its key in `ToolkitTab`, the tab-button tuple, the `{tab === …}` branch and
+3. If the page is public, add it to `src/lib/public-sections.ts` so `/llms.txt` and `/sitemap.xml`
+   both pick it up; otherwise the machine-readable indexes silently miss the new page.
+4. Delete the old tab: its key in `ToolkitTab`, the tab-button tuple, the `{tab === …}` branch and
    the now-unused import. Leaving a dead import keeps the whole chunk in the toolkit bundle.
 
 ## 9. Deliver with proof
 
 ```
-npm run typecheck
-npm run build
-node scripts/snapshot-pages.mjs
-npx wrangler deploy
+pnpm typecheck
+pnpm run deploy
 ```
 
-`npm run deploy` often dies with `The request to Cloudflare's API timed out` after a successful
-build — rerunning `npx wrangler deploy` alone is enough. Do not claim a deploy landed until the
-served asset hash contains the new symbol (`fetch` the chunk and grep for a layout function name);
-cached HTML can otherwise show a stale build.
+`pnpm run deploy` 现在依次执行猫模型拆分、搜索索引、`vite build`、页面快照、`wrangler deploy`，最后跑
+`check:public` 校验 `llms.txt` / `sitemap.xml` / RSS / JSON Feed 是否包含全部已发布文章。
+如果它在 `The request to Cloudflare's API timed out` 处失败，先重跑 `npx wrangler deploy`，
+再手动跑 `pnpm check:public`。不要只凭命令退出就宣称上线成功：fetch 线上 chunk，grep 新增的
+布局函数名，确认 served asset hash 真的包含本次改动；缓存 HTML 可能仍指向旧 chunk。
 
 Then verify in a browser with observable criteria (element counts, cell coordinates, sticker
 stacking direction), take screenshots, and read the console. Report PASS/FAIL per criterion.

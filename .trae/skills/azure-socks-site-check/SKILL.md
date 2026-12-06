@@ -1,15 +1,18 @@
 ---
 name: azure-socks-site-check
-description: Verify the live site with Playwright through an Azure SSH SOCKS5 tunnel when the local network cannot reach Cloudflare. Use for production E2E or mobile checks during timeouts against wow.xn--fpr224a.mom. Do not use when the site is directly reachable.
+description: Verify the live site with Playwright through an Azure SSH SOCKS5 tunnel when the local network cannot reach Cloudflare. Use for production E2E or mobile checks during timeouts against loong.me.uk / en.loong.me.uk / ru.loong.me.uk. Do not use when the site is directly reachable.
 ---
 
 # Azure SOCKS Tunnel Site Verification
+
+> 最后核对：2026-12-06（生产域为 loong.me.uk 三语；wow 旧域仅兼容）。
 
 When this machine (China network) cannot fetch the Cloudflare-hosted production site, route browser traffic through the Azure jump host instead of abandoning verification. The Azure VM reaches Cloudflare in ~0.3s.
 
 ## Fixed facts
 
-- Production origin: `https://wow.xn--fpr224a.mom`
+- Production origin: `https://loong.me.uk`（中文）、`https://en.loong.me.uk`、`https://ru.loong.me.uk`
+- 兼容旧域：`https://wow.xn--fpr224a.mom`（朋友账号代理，仍可用；仅用于确认旧链接）
 - Jump host: `azureuser@20.89.88.138`
 - SSH key: `C:\Projects\keys\sg-gateway_key.pem`
 - Local SOCKS5 endpoint: `127.0.0.1:1080`
@@ -19,10 +22,10 @@ When this machine (China network) cannot fetch the Cloudflare-hosted production 
 
 Time-box this to one attempt each; do not keep retrying direct fetches:
 
-1. DNS resolves (`Resolve-DnsName wow.xn--fpr224a.mom`) and `Test-NetConnection ... -Port 443` succeeds, but an HTTP(S) GET hangs to the 100s cancellation — that is GFW throttling of the specific edge IP, not a site outage.
+1. DNS resolves (`Resolve-DnsName loong.me.uk`) and `Test-NetConnection ... -Port 443` succeeds, but an HTTP(S) GET hangs to the 100s cancellation — that is GFW throttling of the specific edge IP, not a site outage.
 2. Rule out a broken local dev server before blaming the network: `GET http://localhost:3000/@vite/client` must return JS. A 404 with the app's CSP means Vite middleware is bypassed and the page never hydrates — switch to production verification; do not report button bugs from that server.
 3. If unsure the site itself is up, check from Azure:
-   `ssh -i "C:\Projects\keys\sg-gateway_key.pem" azureuser@20.89.88.138 "curl -s -o /dev/null -w '%{http_code}' https://wow.xn--fpr224a.mom/"`
+   `ssh -i "C:\Projects\keys\sg-gateway_key.pem" azureuser@20.89.88.138 "curl -s -o /dev/null -w '%{http_code}' https://loong.me.uk/"`
 
 ## 2. Start the tunnel
 

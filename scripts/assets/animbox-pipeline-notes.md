@@ -588,3 +588,14 @@ Node 采样验证（`cabin-cat-jump.glb`）：0.05 s 膝角 148.8°、0.10 s 159
 - **落地错开**：后脚比前脚晚 2 帧（0.042s）回位，落地更轻盈。
 - 预览新增正面机位（`front/`），确认左右腿间距；导出的 GLB 42.9 KB。
 - clip URL 升到 `?v=8`。
+
+### 7.25 部署：R2 走不通，改用 Workers 静态资源 gzip 分片（2026-12-06）
+
+R2 需要 Dashboard 开通并补账单信息（无信用卡，API 仍返回 10042），VPS 带宽也不合适。最终方案不需要任何新账号：
+
+- `scripts/split-cat-model.mjs` 把 `public/models/cabin-cat4.glb`（192.9 MiB）按 32 MiB 原始数据切片、每片独立 gzip，输出到带内容哈希的 `public/models/cabin-cat4-parts/<hash>/`（7 片，合计 **57.4 MiB**；最大单片 22.8 MiB，低于 Workers 静态资源 25 MiB 上限）。
+- 静态资源请求免费且不限量；目录名带哈希，Worker 对 `/models/cabin-cat4-parts/` 下发 `immutable` 长缓存。
+- 运行时（`cabin-cat-3d.tsx`）：生产环境读 `manifest.json` 并行拉取分片 → `DecompressionStream('gzip')` → 拼接成整块 `ArrayBuffer` → `GLTFLoader.parseAsync`。本地 dev 默认仍直接读原始 glb，`?catpack=1` 可验证分片链路。
+- 切分脚本会校验组件里的 `MODEL_PACK` 常量与内容哈希一致，不一致直接退出，避免部署后引用不存在的旧目录；`pnpm run deploy` 已把切分放在最前面。
+- `public/models/cabin-cat4-parts/` 与原始 glb 都在 `.gitignore` 里（部署时由本地生成并上传，不入库）。
+- 57.4 MiB 在弱网（2 Mbps）下首载仍要约 4 分钟；若后续要压到十几 MB，需要降低 `CatHairMesh` 的顶点数（当前 223 万顶点）。

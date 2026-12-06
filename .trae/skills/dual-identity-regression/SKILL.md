@@ -5,6 +5,8 @@ description: "Dual-perspective (admin JWT + guest) browser regression for this b
 
 # 双身份浏览器回归（管理员 / 访客）
 
+> 最后核对：2026-12-06（生产域 loong.me.uk；sg_auth 共享 *.loong.me.uk）。
+
 Syntax Garden（TanStack Start + Cloudflare Workers）登录门禁类功能的端到端回归流程：评论、附件、admin 后台、X 岛树洞等。目标是同时回答两个问题——**管理员能做什么**、**访客被挡在哪里**。
 
 > 2026-10 重写：站点已从 Netlify 迁到 Cloudflare Workers，鉴权是自建 JWT（PBKDF2 + HS256 存 httpOnly `sg_auth` cookie）。旧的 `DEV_MOCK_ADMIN_EMAIL` / Netlify Identity mock 流程已全部失效，勿再用。
@@ -20,7 +22,7 @@ Syntax Garden（TanStack Start + Cloudflare Workers）登录门禁类功能的�
 ### 1. typecheck + 自签管理员 JWT
 
 ```powershell
-pnpm exec tsc --noEmit
+pnpm typecheck
 node .trae/skills/dual-identity-regression/scripts/mint-admin-jwt.mjs
 ```
 
@@ -39,7 +41,7 @@ pnpm dev   # vite dev --port 3000，约 6s 就绪（日志出现 "VITE v7 ready"
 
 ### 3. Playwright 双身份
 
-在临时目录（如 `%TEMP%\sg-e2e`）`npm i playwright-core@1.58.0`，复用系统已装的 Chromium：
+在临时目录（如 `%TEMP%\sg-e2e`）`npm i playwright-core`（不锁小版本，跟随本机 Chromium），复用系统已装的 Chromium：
 
 ```js
 import { chromium } from 'playwright-core'
@@ -49,6 +51,7 @@ const browser = await chromium.launch({ executablePath: EXE, headless: true })
 ```
 
 - **管理员**：`ctx.addCookies([{ name: 'sg_auth', value: auth.token, domain: 'localhost', path: '/', httpOnly: true }])`，无需走登录 UI。
+- 生产域上 `sg_auth` 通过 `Domain=.loong.me.uk` 在 `loong.me.uk` / `en.loong.me.uk` / `ru.loong.me.uk` 之间共享；旧 `wow.xn--fpr224a.mom` 不共享登录态。
 - **访客**：不带 cookie 的干净 context。门禁页面应被 AdminGate 拦截，API 应 401。
 - 同一脚本可跑多视口（桌面 1280 / 移动 390）——X 岛树洞等移动端体验是重点回归面。
 
@@ -73,7 +76,7 @@ const browser = await chromium.launch({ executablePath: EXE, headless: true })
 
 ## 线上验证
 
-本地直连 Cloudflare 生产域名（`wow.xn--fpr224a.mom`）常超时（GFW 节流边缘 IP）。线上验证走 Azure SSH SOCKS5 隧道，见 `azure-socks-site-check` skill。
+本地直连 Cloudflare 生产域名（`https://loong.me.uk` / `en.loong.me.uk` / `ru.loong.me.uk`）偶尔超时（GFW 节流边缘 IP）。线上验证走 Azure SSH SOCKS5 隧道，见 `azure-socks-site-check` skill；旧 `wow.xn--fpr224a.mom` 只用于兼容性确认。
 
 ## 已验证的测试矩阵（历史）
 

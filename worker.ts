@@ -458,6 +458,10 @@ export default {
           } else if (url.pathname.startsWith('/labs/')) {
             // 教学工具更新较频繁，且体量大：短缓存，避免发布后长时间看到旧版
             headers.set('Cache-Control', 'public, max-age=1800')
+          } else if (url.pathname.startsWith('/models/cabin-cat4-parts/')) {
+            // 猫模型 gzip 分片：目录名带内容哈希，内容永不变化，可永久缓存
+            headers.set('Cache-Control', 'public, max-age=31536000, immutable')
+            headers.set('Cloudflare-CDN-Cache-Control', 'public, max-age=31536000, immutable')
           } else if (url.pathname.startsWith('/elements/') || url.pathname.startsWith('/audio/') || url.pathname.startsWith('/models/')) {
             // 元素图片/发音随构建发布，文件名稳定但内容极少变：CF 侧可长缓存
             headers.set('Cache-Control', 'public, max-age=86400, s-maxage=604800')

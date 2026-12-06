@@ -5,6 +5,8 @@ description: 校验并把手机 sing-box 配置（sg-phone.json）部署到 Andr
 
 # SG Phone Deploy
 
+> 最后核对：2026-12-06（Azure 校验节点与密钥未变；MTP 设备路径随手机/USB 口变化）。
+
 把改好的手机 sing-box 配置安全地推到手机上的标准流程。核心是一条命令完成「校验 → 写入 → 回读」，避免 MTP 假写入（Size 恒为 0）和配置语法错误。
 
 ## 固定环境（不要臆造）

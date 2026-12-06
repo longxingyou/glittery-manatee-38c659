@@ -12,9 +12,12 @@ import type * as THREE from 'three'
  */
 
 const FACE = '(=^･ω･^=)'
-// WIP 的 cabin-cat4.glb 约 200 MB，远超 Cloudflare 单资源 25 MiB 上限，
-// 已通过 public/.assetsignore 排除上传；部署前需要先压缩到 25 MiB 以下。
+// 原始 cabin-cat4.glb 约 193 MiB，远超 Workers 单静态资源 25 MiB 上限，
+// 因此部署时用 scripts/split-cat-model.mjs 切成 gzip 分片放进 public/，
+// 浏览器端并行拉取、解压、拼回整块 ArrayBuffer 再交给 GLTFLoader。
+// 重新切分后用脚本打印的新哈希更新 MODEL_PACK；本地 dev 直接读原文件。
 const MODEL_URL = '/models/cabin-cat4.glb'
+const MODEL_PACK = '/models/cabin-cat4-parts/49c4e5908e1f'
 // 跳跃 clip 单独导出，只含骨骼和一条 Jump 动画；加载失败时退回现有程序化 hop。
 // v 是手动版本号：重新烘焙 clip 后必须递增，避免浏览器缓存旧动画。
 const JUMP_URL = '/models/cabin-cat-jump.glb?v=8'
@@ -401,8 +404,32 @@ export function CabinCat3D({ mood, bubble, onPet }: { mood: string; bubble?: str
 
         const loader = new GLTFLoader()
         if (import.meta.env.DEV) console.info('[cabin-cat] jump build v8（蓄力后坐 + 踮脚蹬地）')
+        // 生产环境走 gzip 分片；dev 默认读原始 glb，加 ?catpack=1 可验证分片链路。
+        const packMode = !import.meta.env.DEV || new URLSearchParams(window.location.search).has('catpack')
+        const loadModel = async () => {
+          if (!packMode) return loader.loadAsync(MODEL_URL)
+          const manifestRes = await fetch(`${MODEL_PACK}/manifest.json`)
+          if (!manifestRes.ok) throw new Error(`[cabin-cat] manifest ${manifestRes.status}`)
+          const manifest = (await manifestRes.json()) as { parts: { file: string }[] }
+          const chunks = await Promise.all(
+            manifest.parts.map(async ({ file }) => {
+              const res = await fetch(`${MODEL_PACK}/${file}`)
+              if (!res.ok || !res.body) throw new Error(`[cabin-cat] ${file} ${res.status}`)
+              const stream = res.body.pipeThrough(new DecompressionStream('gzip'))
+              return new Response(stream).arrayBuffer()
+            }),
+          )
+          const total = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0)
+          const merged = new Uint8Array(total)
+          let offset = 0
+          for (const chunk of chunks) {
+            merged.set(new Uint8Array(chunk), offset)
+            offset += chunk.byteLength
+          }
+          return loader.parseAsync(merged.buffer, '')
+        }
         const [gltf, jumpGltf] = await Promise.all([
-          loader.loadAsync(MODEL_URL),
+          loadModel(),
           // 跳跃动画是可选增强，缺失或损坏时不应该让整只猫加载失败。
           loader.loadAsync(JUMP_URL).catch(() => null),
         ])

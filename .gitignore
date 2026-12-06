@@ -41,5 +41,7 @@ tmp-*.png
 
 # 超出 GitHub / Cloudflare 单文件上限的 WIP 资产（仅本地保留）
 public/models/cabin-cat4.glb
+# 由 scripts/split-cat-model.mjs 从上面的大模型生成的 gzip 分片（部署时上传，不入库）
+public/models/cabin-cat4-parts/
 scripts/assets/persian-cat-bust.stl
 scripts/assets/animbox-retarget/

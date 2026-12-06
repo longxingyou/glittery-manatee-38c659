@@ -5,7 +5,11 @@ description: Verify mobile/responsive behavior with real-device Playwright emula
 
 # 移动端真机模拟检查
 
+> 最后核对：2026-12-06（示例 URL 使用 loong.me.uk；旧 wow 仅兼容）。
+
 用 Playwright 做**真实设备模拟**检查，不允许用 `browser_evaluate` 注入样式来"假装"移动端——那种方式 innerWidth 不变、媒体查询不触发，结论不可信。
+
+被测生产站优先用 `https://loong.me.uk/`（中文）；需要验证英文/俄文子域时把 `url` 换成 `https://en.loong.me.uk/` 或 `https://ru.loong.me.uk/`。国内直连超时再按 `azure-socks-site-check` 走 Azure SOCKS5。
 
 ## 执行步骤
 

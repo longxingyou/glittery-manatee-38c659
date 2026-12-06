@@ -779,6 +779,8 @@ async function settingsUpdate(body: Record<string, unknown>, bot: BotUser) {
     beatsBaseUrl: current.beatsBaseUrl,
     beatsModel: current.beatsModel,
     beatsApiKey: current.beatsApiKey,
+    beatsSearch: current.beatsSearch,
+    beatsSearchEngines: current.beatsSearchEngines,
   }, bot.email)
   return { ok: true, settings: saved }
 }

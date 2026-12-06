@@ -215,10 +215,12 @@ export const settings = pgTable('settings', {
   xdnmbFeedUuid: text('xdnmb_feed_uuid'), // X 岛订阅 ID（官方 Api/feed 用的 uuid，与饼干独立；首次打开设置自动生成）
   xdnmbTgChat: text('xdnmb_tg_chat'), // X 岛订阅更新推送到的 Telegram chat_id
   // 小游戏「什么打败什么」的裁判配置（后台可改；key 为空时降级为本地规则）
-  beatsProvider: text('beats_provider'), // openai | gemini | anthropic
+  beatsProvider: text('beats_provider'), // openai | openai-completions | openai-responses | openai-azure | gemini | anthropic
   beatsBaseUrl: text('beats_base_url'),
   beatsModel: text('beats_model'),
   beatsApiKey: text('beats_api_key'),
+  beatsSearch: boolean('beats_search').notNull().default(false), // 允许裁判联网搜索（SearXNG），默认关闭
+  beatsSearchEngines: text('beats_search_engines'), // 允许的引擎（逗号分隔；空 = SearXNG 默认）
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 })
 

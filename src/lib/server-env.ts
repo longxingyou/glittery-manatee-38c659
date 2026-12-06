@@ -99,7 +99,7 @@ export interface ServerEnv {
   COMMENT_WRITE_LIMITER?: RateLimitBinding
   /** 小游戏「什么打败什么」的判定限流（每 IP 每分钟 N 次） */
   BEATS_JUDGE_LIMITER?: RateLimitBinding
-  /** 裁判协议兜底：openai | gemini | anthropic（后台配置优先于 env） */
+  /** 裁判协议兜底：openai | openai-completions | openai-responses | openai-azure | gemini | anthropic（后台配置优先于 env） */
   BEATS_LLM_PROVIDER?: string
   /** 小游戏裁判的模型 API key（OpenAI 兼容端点）；缺失时 /api/beats 降级为本地规则 */
   BEATS_LLM_API_KEY?: string
@@ -107,6 +107,10 @@ export interface ServerEnv {
   BEATS_LLM_BASE_URL?: string
   /** 裁判模型，默认 deepseek-chat */
   BEATS_LLM_MODEL?: string
+  /** 自建 SearXNG 的 JSON API 前缀（如 https://gw.loong.me.uk/searx），仅 https */
+  BEATS_SEARCH_URL?: string
+  /** SearXNG 网关共享 token（请求头 X-Search-Token；缺失时联网搜索整体关闭） */
+  BEATS_SEARCH_TOKEN?: string
   /** Cloudflare 静态资源 binding（用于给后台学习资料做鉴权下载） */
   ASSETS?: { fetch(input: RequestInfo): Promise<Response> }
   /**

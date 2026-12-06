@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ExternalLink, Loader2, Search } from 'lucide-react'
+import { Download, ExternalLink, Loader2, Search } from 'lucide-react'
 
 import { useT } from '@/lib/i18n'
 import { getRenderSettings } from '@/lib/render-tier'
@@ -17,6 +17,89 @@ import type { PDFDocumentProxy } from 'pdfjs-dist'
 type SearchHit = { page: number; snippet: string }
 const MAX_HITS = 300
 const SEARCH_CONCURRENCY = 4
+// OSCA 网关对 Range/整包请求都有约 20%–33% 的偶发 500：
+// 中小文件整包下载（失败自动重试）后交给 pdf.js，避免整本书被几十上百次 Range 请求拖垮。
+// 大文件仍走 Range，但把分块从默认 64 KB 提到 2 MB，请求数下降一个数量级。
+const FULL_DOWNLOAD_MAX = 32 * 1024 * 1024
+const DOWNLOAD_ATTEMPTS = 6
+const RANGE_CHUNK = 2 * 1024 * 1024
+
+function isAbort(error: unknown) {
+  return error instanceof DOMException && error.name === 'AbortError'
+}
+
+/** 整包下载并校验 PDF 文件头；网络错误、网关 5xx、错误页都会重试。 */
+async function fetchFullPdf(url: string, onProgress: (ratio: number) => void, signal: AbortSignal) {
+  let lastError: unknown = null
+  for (let attempt = 1; attempt <= DOWNLOAD_ATTEMPTS; attempt += 1) {
+    if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
+    try {
+      const res = await fetch(url, { signal, credentials: 'omit' })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const type = (res.headers.get('content-type') ?? '').toLowerCase()
+      if (type.includes('text/html')) throw new Error('Unexpected HTML response')
+      const total = Number(res.headers.get('content-length')) || 0
+      const chunks: Uint8Array[] = []
+      let loaded = 0
+      if (res.body) {
+        const reader = res.body.getReader()
+        for (;;) {
+          const { done, value } = await reader.read()
+          if (done) break
+          if (!value) continue
+          chunks.push(value)
+          loaded += value.byteLength
+          if (total > 0) onProgress(Math.min(1, loaded / total))
+        }
+      } else {
+        const buffer = new Uint8Array(await res.arrayBuffer())
+        chunks.push(buffer)
+        loaded = buffer.byteLength
+      }
+      const bytes = new Uint8Array(loaded)
+      let offset = 0
+      for (const chunk of chunks) {
+        bytes.set(chunk, offset)
+        offset += chunk.byteLength
+      }
+      // 网关错误页也可能返回 200，用 PDF 头做最后校验
+      const head = new TextDecoder('latin1').decode(bytes.subarray(0, Math.min(1024, bytes.byteLength)))
+      if (!head.includes('%PDF-')) throw new Error('Not a PDF')
+      onProgress(1)
+      return bytes
+    } catch (error) {
+      if (signal.aborted || isAbort(error)) throw error
+      lastError = error
+      if (attempt === DOWNLOAD_ATTEMPTS) break
+      await new Promise((resolve) => setTimeout(resolve, attempt * 500))
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('PDF download failed')
+}
+
+/** 目录未带文件大小时，用 1 字节 Range 探出总大小（Content-Range: bytes 0-0/总长）。
+ *  探测失败不阻塞阅读，退回 Range 模式即可。 */
+async function probePdfSize(url: string, signal: AbortSignal) {
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    if (signal.aborted) return undefined
+    try {
+      const res = await fetch(url, { headers: { Range: 'bytes=0-0' }, signal, credentials: 'omit' })
+      const contentRange = res.headers.get('content-range') ?? ''
+      const contentLength = Number(res.headers.get('content-length'))
+      // 只关心响应头：若服务端忽略 Range 返回了 200 整包，要及时取消下载
+      try { await res.body?.cancel() } catch { /* 忽略 */ }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const match = /\/(\d+)\s*$/.exec(contentRange)
+      if (match) return Number(match[1])
+      return Number.isFinite(contentLength) && contentLength > 0 ? contentLength : undefined
+    } catch {
+      if (signal.aborted) return undefined
+      if (attempt === 3) return undefined
+      await new Promise((resolve) => setTimeout(resolve, attempt * 400))
+    }
+  }
+  return undefined
+}
 
 // 与资料库一致的检索归一化（NFKD 去组合符、小写、ё→е）
 function foldText(value: string) {
@@ -126,7 +209,7 @@ function PdfJsPage({ pdfjs, doc, num, pageWidth, ratio, active, highlight }: {
   )
 }
 
-export function PdfViewer({ url, filename }: { url: string; filename: string }) {
+export function PdfViewer({ url, filename, size }: { url: string; filename: string; size?: number }) {
   const t = useT()
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null)
   const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>('loading')
@@ -154,6 +237,7 @@ export function PdfViewer({ url, filename }: { url: string; filename: string }) 
 
   useEffect(() => {
     let cancelled = false
+    const controller = new AbortController()
     let task: ReturnType<typeof import('pdfjs-dist').getDocument> | null = null
     ;(async () => {
       try {
@@ -166,30 +250,80 @@ export function PdfViewer({ url, filename }: { url: string; filename: string }) 
         if (cancelled) return
         pdfjs.GlobalWorkerOptions.workerSrc = workerMod.default
         pdfjsRef.current = pdfjs
-        task = pdfjs.getDocument({
-          url,
+        setDoc(null)
+        setPhase('loading')
+        setProgress(0)
+
+        // 已知大小的中小文件：整包下载 + 重试，一次性交给 pdf.js。
+        // 这样一次阅读只发 1 个请求（失败最多重试 6 次），而不是让 pdf.js 对每页发 Range 请求。
+        // 目录未带大小时先探一次（附件预览的直链 PDF），再决定整包还是分块
+        const effectiveSize = (typeof size === 'number' && size > 0)
+          ? size
+          : await probePdfSize(url, controller.signal)
+        if (cancelled) return
+        const knownSize = typeof effectiveSize === 'number' && effectiveSize > 0
+        if (knownSize && effectiveSize <= FULL_DOWNLOAD_MAX) {
+          try {
+            const data = await fetchFullPdf(
+              url,
+              (ratio) => { if (!cancelled) setProgress(ratio) },
+              controller.signal,
+            )
+            if (cancelled) return
+            task = pdfjs.getDocument({ data, withCredentials: false })
+            const loaded = await task.promise
+            if (cancelled) { void task.destroy(); return }
+            setDoc(loaded)
+            setProgress(1)
+            setPhase('ready')
+            return
+          } catch (error) {
+            if (cancelled || isAbort(error)) return
+            if (task) { void task.destroy(); task = null }
+            // 整包下载仍失败时退回 Range 模式，尽量让阅读继续
+            setProgress(0)
+          }
+        }
+
+        // Range 模式：大文件或大小未知。rangeChunkSize 提到 2 MB，显著减少请求次数。
+        const rangeOptions = {
           withCredentials: false,
-          // 纯 Range 按需取数，不做整文件顺序预取
           disableStream: true,
           disableAutoFetch: true,
-        })
-        task.onProgress = ({ loaded: n, total }: { loaded: number; total: number }) => {
-          if (!cancelled && total > 0) setProgress(Math.min(1, n / total))
+          rangeChunkSize: RANGE_CHUNK,
+          ...(knownSize ? { length: effectiveSize } : {}),
         }
-        const loaded = await task.promise
-        if (cancelled) { void task!.destroy(); return }
-        setDoc(loaded)
-        setPhase('ready')
+        for (let attempt = 1; attempt <= 3; attempt += 1) {
+          if (cancelled) return
+          try {
+            task = pdfjs.getDocument({ url, ...rangeOptions })
+            task.onProgress = ({ loaded: n, total }: { loaded: number; total: number }) => {
+              if (!cancelled && total > 0) setProgress(Math.min(1, n / total))
+            }
+            const loaded = await task.promise
+            if (cancelled) { void task.destroy(); return }
+            setDoc(loaded)
+            setPhase('ready')
+            return
+          } catch {
+            if (task) { void task.destroy(); task = null }
+            if (cancelled) return
+            if (attempt === 3) { setPhase('error'); return }
+            setProgress(0)
+            await new Promise((resolve) => setTimeout(resolve, attempt * 600))
+          }
+        }
       } catch {
         if (!cancelled) setPhase('error')
       }
     })()
     return () => {
       cancelled = true
+      controller.abort()
       // 销毁入口在 loadingTask 上（会连带终止 worker 与已加载文档）
       if (task) void task.destroy()
     }
-  }, [url, retryKey])
+  }, [url, size, retryKey])
 
   // 换书 / 卸载时终止在途检索并清空缓存
   useEffect(() => {
@@ -398,6 +532,18 @@ export function PdfViewer({ url, filename }: { url: string; filename: string }) 
         <a href={url} target="_blank" rel="noreferrer" className="pv-open-ext">
           <ExternalLink size={13} />{t('preview.pdf.newtab')}
         </a>
+        <a
+          href={url}
+          download
+          target="_blank"
+          rel="noreferrer"
+          className="pv-open-ext pv-pdf-download"
+          aria-label={t('preview.pdf.download')}
+          title={t('preview.pdf.download')}
+        >
+          <Download size={13} />
+          <span className="pv-pdf-download-label">{t('preview.pdf.download')}</span>
+        </a>
         <span className="pv-pdf-name">{filename}</span>
         {phase === 'loading' && progress > 0 && <span className="pv-pdf-progress">{Math.round(progress * 100)}%</span>}
         {phase === 'ready' && doc && (
@@ -495,6 +641,7 @@ export function PdfViewer({ url, filename }: { url: string; filename: string }) 
         <div className="pv-empty pv-empty-action">
           <span>{t('preview.fetch.fail')}</span>
           <button type="button" className="lib-retry" onClick={retry}>{t('preview.pdf.retry')}</button>
+          <a className="lib-retry" href={url} target="_blank" rel="noreferrer">{t('preview.pdf.newtab')}</a>
         </div>
       )}
       {phase === 'ready' && doc && pdfjsRef.current && (

@@ -1,0 +1,15 @@
+# SearXNG 最小配置：仅供 Worker 通过网关 /searx 调用 JSON API。
+# 不暴露宿主端口；外层由 Caddy 校验 X-Search-Token。
+use_default_settings: true
+server:
+  # 不对外公开，关闭内置限流（调用方只有一个 Worker，且已由 Caddy token 保护）
+  limiter: false
+  public_instance: false
+  image_proxy: false
+search:
+  formats:
+    - html
+    - json
+outgoing:
+  # 单引擎超时压短，避免整体拖过 Worker 的 4s 搜索预算
+  request_timeout: 2.0

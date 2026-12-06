@@ -165,6 +165,33 @@ const beatsTestFn = createServerFn({ method: 'POST' })
     return { ok: true, message: 'ok', detail: `${r.verdict}${r.reason ? ' · ' + r.reason : ''}` }
   })
 
+// 小游戏裁判模型列表：用表单当前的 provider/base/key 拉取；key 为空回退已保存配置
+const beatsModelsFn = createServerFn({ method: 'POST' })
+  .inputValidator((input) =>
+    z
+      .object({
+        provider: z.enum(['openai', 'openai-completions', 'openai-responses', 'openai-azure', 'gemini', 'anthropic']),
+        baseUrl: z.string().max(300).optional(),
+        apiKey: z.string().max(500).optional(),
+      })
+      .parse(input ?? {}),
+  )
+  .handler(async ({ data }): Promise<{ ok: boolean; message: string; models?: string[]; baseUrl?: string }> => {
+    const mod = await import('../../../db/index.js')
+    await mod.requireAdmin()
+    const saved = await mod.getBeatsLlmConfig()
+    const { listModels } = await import('../../lib/beats-llm.js')
+    const r = await listModels({
+      provider: data.provider,
+      baseUrl: (data.baseUrl || '').trim() || saved.baseUrl,
+      model: '',
+      apiKey: (data.apiKey || '').trim() || saved.apiKey,
+    })
+    return r.status === 'ok'
+      ? { ok: true, message: 'ok', models: r.models, baseUrl: r.baseUrl }
+      : { ok: false, message: r.status }
+  })
+
 const savePostFn = createServerFn({ method: 'POST' })
   .inputValidator((input: PostSaveInput) => input)
   .handler(async ({ data }): Promise<{ id: number; slug: string }> => {
@@ -2314,16 +2341,28 @@ function AttachmentManager({
 // =================================================================
 // 站点设置
 // =================================================================
+const BEATS_ENGINE_OPTIONS = [
+  { id: 'google', label: 'Google' },
+  { id: 'bing', label: 'Bing' },
+  { id: 'brave', label: 'Brave' },
+  { id: 'duckduckgo', label: 'DuckDuckGo' },
+  { id: 'wikipedia', label: 'Wikipedia' },
+  { id: 'startpage', label: 'Startpage' },
+  { id: 'mojeek', label: 'Mojeek' },
+] as const
+
 export function SettingsPanel() {
   const t = useT()
   const [data, setData] = React.useState<AdminSettings>({
     siteTitle: DEFAULT_SITE_TITLE, siteDescription: DEFAULT_SITE_DESCRIPTION, customCss: '', adminEmails: '', bannedWords: '',
-    beatsProvider: 'openai', beatsBaseUrl: '', beatsModel: '', beatsApiKey: '',
+    beatsProvider: 'openai', beatsBaseUrl: '', beatsModel: '', beatsApiKey: '', beatsSearch: false, beatsSearchEngines: '',
   })
   const [saving, setSaving] = React.useState(false)
   const [loading, setLoading] = React.useState(true)
   const [msg, setMsg] = React.useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
   const [beatsTest, setBeatsTest] = React.useState<{ kind: 'ok' | 'err' | 'busy'; text: string } | null>(null)
+  const [beatsModels, setBeatsModels] = React.useState<string[]>([])
+  const [beatsModelsMsg, setBeatsModelsMsg] = React.useState<{ kind: 'ok' | 'err' | 'busy'; text: string } | null>(null)
   React.useEffect(() => {
     void (async () => {
       try {
@@ -2350,6 +2389,44 @@ export function SettingsPanel() {
     } catch (e) {
       setBeatsTest({ kind: 'err', text: e instanceof Error ? e.message : t('admin.set.beats.fail') })
     }
+  }
+  // 用表单当前填写的 provider/base/key 拉取模型；未填 key 时服务端回退已保存配置
+  const fetchBeatsModels = async () => {
+    setBeatsModelsMsg({ kind: 'busy', text: t('admin.set.beats.models.loading') })
+    try {
+      const r = await beatsModelsFn({
+        data: {
+          provider: data.beatsProvider,
+          baseUrl: data.beatsBaseUrl,
+          apiKey: data.beatsApiKey,
+        },
+      })
+      if (r.ok && r.models) {
+        setBeatsModels(r.models)
+        const effective = (r.baseUrl || '').replace(/\/+$/, '')
+        const entered = (data.beatsBaseUrl || '').trim().replace(/\/+$/, '')
+        const suffix = effective && effective !== entered ? ` · ${effective}` : ''
+        setBeatsModelsMsg({ kind: 'ok', text: t('admin.set.beats.models.ok', { n: r.models.length }) + suffix })
+      } else {
+        const text =
+          r.message === 'no-key'
+            ? t('admin.set.beats.models.nokey')
+            : r.message === 'empty'
+              ? t('admin.set.beats.models.empty')
+              : t('admin.set.beats.models.fail')
+        setBeatsModelsMsg({ kind: 'err', text })
+      }
+    } catch (e) {
+      setBeatsModelsMsg({ kind: 'err', text: e instanceof Error ? e.message : t('admin.set.beats.models.fail') })
+    }
+  }
+  // 联网搜索的引擎多选：存逗号分隔，空串 = 用 SearXNG 默认引擎
+  const selectedEngines = data.beatsSearchEngines.split(',').map((s) => s.trim()).filter(Boolean)
+  const toggleEngine = (id: string) => {
+    const next = new Set(selectedEngines)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    setData({ ...data, beatsSearchEngines: [...next].join(',') })
   }
   return (
     <div className="admin-dashboard">
@@ -2383,7 +2460,10 @@ export function SettingsPanel() {
           <label>
             {t('admin.set.beats.provider')}
             <select value={data.beatsProvider} onChange={(e) => setData({ ...data, beatsProvider: e.target.value as AdminSettings['beatsProvider'] })}>
-              <option value="openai">OpenAI 兼容（DeepSeek / Moonshot / Groq / OpenRouter）</option>
+              <option value="openai">OpenAI 兼容 API（Chat Completions）</option>
+              <option value="openai-completions">OpenAI Completions（旧版 /completions）</option>
+              <option value="openai-responses">OpenAI Responses（/responses 新版接口）</option>
+              <option value="openai-azure">Azure OpenAI（资源端点 + 部署名）</option>
               <option value="gemini">Google Gemini</option>
               <option value="anthropic">Anthropic Claude</option>
             </select>
@@ -2391,18 +2471,60 @@ export function SettingsPanel() {
           <label>
             {t('admin.set.beats.base')}
             <input value={data.beatsBaseUrl} onChange={(e) => setData({ ...data, beatsBaseUrl: e.target.value })}
-              placeholder={t('admin.set.beats.base.ph')} spellCheck={false} />
+              placeholder={data.beatsProvider === 'openai-azure' ? 'https://你的资源.openai.azure.com' : t('admin.set.beats.base.ph')} spellCheck={false} />
           </label>
           <label>
             {t('admin.set.beats.model')}
             <input value={data.beatsModel} onChange={(e) => setData({ ...data, beatsModel: e.target.value })}
-              placeholder={t('admin.set.beats.model.ph')} spellCheck={false} />
+              placeholder={data.beatsProvider === 'openai-azure' ? '部署名（deployment）' : t('admin.set.beats.model.ph')} spellCheck={false} />
+            {data.beatsProvider === 'openai-azure' && (
+              <span className="settings-test-msg">Azure 请直接填部署名；模型列表需管理面密钥，这里不支持拉取。</span>
+            )}
+            {beatsModels.length > 0 && (
+              <select value="" onChange={(e) => { if (e.target.value) setData({ ...data, beatsModel: e.target.value }) }}>
+                <option value="">{t('admin.set.beats.models.pick', { n: beatsModels.length })}</option>
+                {beatsModels.map((m) => <option key={m} value={m}>{m}</option>)}
+              </select>
+            )}
+            <div className="settings-test-row">
+              <button type="button" className="ghost-button small" onClick={() => void fetchBeatsModels()}
+                disabled={beatsModelsMsg?.kind === 'busy' || data.beatsProvider === 'openai-azure'}>
+                {beatsModelsMsg?.kind === 'busy' ? t('admin.set.beats.models.loading') : t('admin.set.beats.models')}
+              </button>
+              {beatsModelsMsg && <span className={`settings-test-msg ${beatsModelsMsg.kind}`}>{beatsModelsMsg.text}</span>}
+            </div>
           </label>
           <label>
             {t('admin.set.beats.key')}
             <input type="password" autoComplete="off" value={data.beatsApiKey}
               onChange={(e) => setData({ ...data, beatsApiKey: e.target.value })}
               placeholder={t('admin.set.beats.key.ph')} />
+          </label>
+          <label className="full">
+            {t('admin.set.beats.search')}
+            <select value={data.beatsSearch ? '1' : '0'}
+              onChange={(e) => setData({ ...data, beatsSearch: e.target.value === '1' })}>
+              <option value="0">{t('admin.set.beats.search.off')}</option>
+              <option value="1">{t('admin.set.beats.search.on')}</option>
+            </select>
+            <span className="settings-test-msg">{t('admin.set.beats.search.desc')}</span>
+            {data.beatsSearch && (
+              <>
+                <span className="settings-test-msg">{t('admin.set.beats.engines')}</span>
+                <div className="category-options">
+                  {BEATS_ENGINE_OPTIONS.map((eng) => {
+                    const on = selectedEngines.includes(eng.id)
+                    return (
+                      <label key={eng.id} className={`tag${on ? ' on' : ''}`}>
+                        <input type="checkbox" checked={on} onChange={() => toggleEngine(eng.id)} />
+                        {eng.label}
+                      </label>
+                    )
+                  })}
+                </div>
+                <span className="settings-test-msg">{t('admin.set.beats.engines.desc')}</span>
+              </>
+            )}
           </label>
           <label className="full">
             {t('admin.set.beats.desc')}

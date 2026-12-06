@@ -12,7 +12,9 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = process.env.OPEN_LIBRARY_ROOT || 'D:/作业/学习资源/开放资料库'
-const OUT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../content/open-library.json')
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+const OUT = path.resolve(HERE, '../content/open-library.json')
+const VIDEO_DIR = path.resolve(HERE, '../public/library/videos')
 
 function readCourses(fileName) {
   const full = path.join(ROOT, fileName)
@@ -77,4 +79,29 @@ const payload = {
 }
 
 fs.writeFileSync(OUT, JSON.stringify(payload))
+
+// 前端按课程分片加载：首屏只取课程清单与当前课程的视频，避免把 470 KB 数据塞进 JS 包
+fs.rmSync(VIDEO_DIR, { recursive: true, force: true })
+fs.mkdirSync(VIDEO_DIR, { recursive: true })
+const manifest = {
+  generatedAt: payload.generatedAt,
+  stats: payload.stats,
+  courses: courses.map((item, index) => ({
+    id: item.id,
+    category: item.category,
+    name: item.name,
+    short: item.short,
+    meta: item.meta,
+    videoCount: item.videos?.length ?? 0,
+    file: `${index + 1}.json`,
+  })),
+}
+fs.writeFileSync(path.join(VIDEO_DIR, 'index.json'), JSON.stringify(manifest))
+courses.forEach((item, index) => {
+  fs.writeFileSync(
+    path.join(VIDEO_DIR, `${index + 1}.json`),
+    JSON.stringify({ id: item.id, videos: item.videos ?? [] }),
+  )
+})
 console.log(`[open-library] ${courses.length} 门课 / ${videos} 集 / ${materials} 份讲义 → ${OUT}`)
+console.log(`[open-library] 视频分片 → ${VIDEO_DIR}（清单 ${manifest.courses.length} 门）`)

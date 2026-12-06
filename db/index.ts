@@ -423,6 +423,8 @@ const schemaStatements = [
     sql`ALTER TABLE settings ADD COLUMN IF NOT EXISTS beats_base_url TEXT`,
     sql`ALTER TABLE settings ADD COLUMN IF NOT EXISTS beats_model TEXT`,
     sql`ALTER TABLE settings ADD COLUMN IF NOT EXISTS beats_api_key TEXT`,
+    sql`ALTER TABLE settings ADD COLUMN IF NOT EXISTS beats_search BOOLEAN NOT NULL DEFAULT FALSE`,
+    sql`ALTER TABLE settings ADD COLUMN IF NOT EXISTS beats_search_engines TEXT`,
     // X 岛收藏 / 订阅（串 ID 为全局递增大整数）
     sql`CREATE TABLE IF NOT EXISTS xdnmb_favs (
       id BIGINT PRIMARY KEY,
@@ -717,10 +719,19 @@ const DEFAULT_ADMIN_SETTINGS: AdminSettings = {
   beatsBaseUrl: '',
   beatsModel: '',
   beatsApiKey: '',
+  beatsSearch: false,
+  beatsSearchEngines: '',
 }
 
 async function degradedAdminSettings(): Promise<AdminSettings> {
-  return degradedGet<AdminSettings>('settings', DEFAULT_ADMIN_SETTINGS)
+  const s = await degradedGet<AdminSettings>('settings', DEFAULT_ADMIN_SETTINGS)
+  // 旧快照可能没有 beatsSearch：统一归一成布尔值，避免后台开关出现 undefined
+  return {
+    ...DEFAULT_ADMIN_SETTINGS,
+    ...s,
+    beatsSearch: Boolean(s.beatsSearch),
+    beatsSearchEngines: s.beatsSearchEngines || '',
+  }
 }
 
 export async function getPublicSettings(): Promise<SiteSettings> {
@@ -756,6 +767,8 @@ export async function getAdminSettings(): Promise<AdminSettings> {
       beatsBaseUrl: row.beatsBaseUrl || '',
       beatsModel: row.beatsModel || '',
       beatsApiKey: row.beatsApiKey || '',
+      beatsSearch: Boolean(row.beatsSearch),
+      beatsSearchEngines: row.beatsSearchEngines || '',
     }
   } catch (e) {
     if (!degradedConfigured()) throw e
@@ -763,9 +776,11 @@ export async function getAdminSettings(): Promise<AdminSettings> {
   }
 }
 
-/** 裁判协议收敛到已知三种，未知值按 OpenAI 兼容处理 */
-export function asBeatsProvider(v: string | null | undefined): 'openai' | 'gemini' | 'anthropic' {
-  return v === 'gemini' || v === 'anthropic' ? v : 'openai'
+/** 裁判协议收敛到已知六种，未知值按 OpenAI 兼容处理 */
+export function asBeatsProvider(v: string | null | undefined): 'openai' | 'openai-completions' | 'openai-responses' | 'openai-azure' | 'gemini' | 'anthropic' {
+  return v === 'gemini' || v === 'anthropic' || v === 'openai-responses' || v === 'openai-completions' || v === 'openai-azure'
+    ? v
+    : 'openai'
 }
 
 /**
@@ -774,10 +789,12 @@ export function asBeatsProvider(v: string | null | undefined): 'openai' | 'gemin
  * 不额外消耗计算额度；DB 不可用时返回空配置，调用方回落到 env / 本地规则。
  */
 export async function getBeatsLlmConfig(): Promise<{
-  provider: 'openai' | 'gemini' | 'anthropic'
+  provider: 'openai' | 'openai-completions' | 'openai-responses' | 'openai-azure' | 'gemini' | 'anthropic'
   baseUrl: string
   model: string
   apiKey: string
+  search: boolean
+  searchEngines: string
 }> {
   try {
     const row = await getSettingsRow()
@@ -786,9 +803,11 @@ export async function getBeatsLlmConfig(): Promise<{
       baseUrl: row.beatsBaseUrl || '',
       model: row.beatsModel || '',
       apiKey: row.beatsApiKey || '',
+      search: Boolean(row.beatsSearch),
+      searchEngines: row.beatsSearchEngines || '',
     }
   } catch {
-    return { provider: 'openai', baseUrl: '', model: '', apiKey: '' }
+    return { provider: 'openai', baseUrl: '', model: '', apiKey: '', search: false, searchEngines: '' }
   }
 }
 
@@ -805,6 +824,8 @@ export async function saveAdminSettings(input: AdminSettings, actor?: string) {
   const beatsBaseUrl = input.beatsBaseUrl.trim().slice(0, 300)
   const beatsModel = input.beatsModel.trim().slice(0, 120)
   const beatsApiKey = input.beatsApiKey.trim().slice(0, 500)
+  const beatsSearch = Boolean(input.beatsSearch)
+  const beatsSearchEngines = input.beatsSearchEngines.trim().slice(0, 300)
   const next: AdminSettings = {
     siteTitle: trimmedTitle || DEFAULT_SITE_TITLE,
     siteDescription: trimmedDesc || DEFAULT_SITE_DESCRIPTION,
@@ -815,6 +836,8 @@ export async function saveAdminSettings(input: AdminSettings, actor?: string) {
     beatsBaseUrl,
     beatsModel,
     beatsApiKey,
+    beatsSearch,
+    beatsSearchEngines,
   }
   const saved = await withDegradedWrite(
     async () => {
@@ -831,6 +854,8 @@ export async function saveAdminSettings(input: AdminSettings, actor?: string) {
           beatsBaseUrl: beatsBaseUrl || null,
           beatsModel: beatsModel || null,
           beatsApiKey: beatsApiKey || null,
+          beatsSearch,
+          beatsSearchEngines: beatsSearchEngines || null,
           updatedAt: sql`NOW()`,
         })
         .onConflictDoUpdate({
@@ -845,6 +870,8 @@ export async function saveAdminSettings(input: AdminSettings, actor?: string) {
             beatsBaseUrl: beatsBaseUrl || null,
             beatsModel: beatsModel || null,
             beatsApiKey: beatsApiKey || null,
+            beatsSearch,
+            beatsSearchEngines: beatsSearchEngines || null,
             updatedAt: sql`NOW()`,
           },
         })
@@ -950,6 +977,8 @@ const EMPTY_SETTINGS_ROW = {
   beatsBaseUrl: null as string | null,
   beatsModel: null as string | null,
   beatsApiKey: null as string | null,
+  beatsSearch: false,
+  beatsSearchEngines: null as string | null,
   updatedAt: new Date(),
 }
 
@@ -5416,6 +5445,8 @@ export async function snapshotToDegraded(modules: DegradedModule[]): Promise<Rec
       beatsBaseUrl: row.beatsBaseUrl || '',
       beatsModel: row.beatsModel || '',
       beatsApiKey: row.beatsApiKey || '',
+      beatsSearch: Boolean(row.beatsSearch),
+      beatsSearchEngines: row.beatsSearchEngines || '',
     }
     if (!(await degradedPut('settings', settings))) throw new Error('降级库写入失败。')
     out.settings = 1

@@ -58,6 +58,16 @@ gw.xn--fpr224a.mom, gw.loong.me.uk {
 	handle /traffic* {
 		reverse_proxy host.docker.internal:9091
 	}
+	# 小游戏「什么打败什么」的联网搜索：SearXNG JSON API。
+	# 仅接受带 X-Search-Token 的服务器调用；token 由 compose 注入（SEARXNG_TOKEN）。
+	handle_path /searx/* {
+		@noToken not header X-Search-Token {$SEARXNG_TOKEN}
+		respond @noToken "forbidden" 403
+		header Cache-Control "no-store"
+		reverse_proxy searxng:8080 {
+			header_up -X-Search-Token
+		}
+	}
 	# 兜底：网关原有路由（healthz/tts/bili-playurl/dl/xdnmb/bot*）
 	handle {
 		reverse_proxy gateway:8080

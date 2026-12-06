@@ -19,6 +19,7 @@ worker-configuration.d.ts
 
 # 开放资料库发布管道的断点状态（含对象大小，不入库）
 scripts/.open-library-state.json
+scripts/.open-library-titles.json
 scripts/.library-sites-assets.json
 
 # 本地调试产物：CA 证书与私钥、HTTP 缓存、一次性临时脚本、抓包/工具二进制
@@ -30,3 +31,15 @@ debug-dsh-api-timeouts.md
 _tmp_*.py
 *.exe
 *.dll
+
+# TanStack 路由/构建生成物
+.tanstack/
+
+# Python 缓存与临时截图
+scripts/__pycache__/
+tmp-*.png
+
+# 超出 GitHub / Cloudflare 单文件上限的 WIP 资产（仅本地保留）
+public/models/cabin-cat4.glb
+scripts/assets/persian-cat-bust.stl
+scripts/assets/animbox-retarget/

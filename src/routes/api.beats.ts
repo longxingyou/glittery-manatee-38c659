@@ -5,6 +5,7 @@ import * as dbApi from '../../db/index.js'
 import { getEnv } from '../lib/server-env.js'
 import { isInjectionAttempt, normalizeItem, ruleJudge, sanitizeText, type Lang, type Verdict } from '../lib/beats-rules.js'
 import { judgeWithLlm, type LlmConfig, type LlmProtocol } from '../lib/beats-llm.js'
+import { searchContext } from '../lib/beats-search.js'
 
 /**
  * /api/beats —— 「什么打败什么」的裁判接口（小游戏中心 · /play/beats 专用）。
@@ -17,7 +18,7 @@ import { judgeWithLlm, type LlmConfig, type LlmProtocol } from '../lib/beats-llm
  *   再回落到 env；都没有或上游失败时自动降级本地规则，不报 5xx。
  *
  * env 兜底（可选，后台配了就以后台为准）：
- *   BEATS_LLM_PROVIDER  openai | gemini | anthropic
+ *   BEATS_LLM_PROVIDER  openai | openai-completions | openai-responses | openai-azure | gemini | anthropic
  *   BEATS_LLM_API_KEY   模型 key
  *   BEATS_LLM_BASE_URL  自定义端点
  *   BEATS_LLM_MODEL     自定义模型
@@ -36,7 +37,9 @@ interface JudgeResult {
   reason: string
   /** 模型为答案选的配图 emoji（规则/离线结果没有） */
   emoji?: string
-  source: 'ai' | 'rule' | 'offline' | 'unparsed'
+  /** 模型自评的离谱程度 0–100（规则/离线结果没有） */
+  spice?: number
+  source: 'ai' | 'rule' | 'offline' | 'timeout' | 'unparsed'
 }
 
 /**
@@ -48,11 +51,13 @@ const MEM_TTL_MS = 30 * 60 * 1000
 const mem = new Map<string, { at: number; data: JudgeResult }>()
 
 function asProtocol(v: string | undefined): LlmProtocol {
-  return v === 'gemini' || v === 'anthropic' ? v : 'openai'
+  return v === 'gemini' || v === 'anthropic' || v === 'openai-responses' || v === 'openai-completions' || v === 'openai-azure'
+    ? v
+    : 'openai'
 }
 
 /** 后台设置优先，env 兜底；两者都没有 key 时返回空配置（走规则） */
-async function resolveConfig(): Promise<LlmConfig> {
+async function resolveConfig(): Promise<LlmConfig & { search: boolean; searchEngines: string }> {
   const env = getEnv()
   const fromEnv: LlmConfig = {
     provider: asProtocol(env.BEATS_LLM_PROVIDER),
@@ -60,20 +65,26 @@ async function resolveConfig(): Promise<LlmConfig> {
     model: (env.BEATS_LLM_MODEL || '').trim(),
     apiKey: (env.BEATS_LLM_API_KEY || '').trim(),
   }
+  let search = false
+  let searchEngines = ''
   try {
     const db = await dbApi.getBeatsLlmConfig()
+    search = db.search
+    searchEngines = db.searchEngines
     if (db.apiKey) {
       return {
         provider: db.provider,
         baseUrl: db.baseUrl || fromEnv.baseUrl,
         model: db.model || fromEnv.model,
         apiKey: db.apiKey,
+        search,
+        searchEngines,
       }
     }
   } catch {
     // DB 不可用：直接用 env（可能为空 → 规则兜底）
   }
-  return fromEnv
+  return { ...fromEnv, search, searchEngines }
 }
 
 function json(data: unknown, status = 200): Response {
@@ -83,9 +94,11 @@ function json(data: unknown, status = 200): Response {
   })
 }
 
-/** 归一化后的 SHA-256：同一组词共用一个键，长度固定 */
-async function cacheKeyFor(lang: Lang, prev: string, next: string): Promise<string> {
-  const raw = new TextEncoder().encode(`${lang}\u0000${normalizeItem(prev)}\u0000${normalizeItem(next)}`)
+/** 归一化后的 SHA-256：同一组词共用一个键；搜索开关与引擎集也进键，避免复用旧判定 */
+async function cacheKeyFor(lang: Lang, prev: string, next: string, search: boolean, engines: string): Promise<string> {
+  const raw = new TextEncoder().encode(
+    `${lang}\u0000${normalizeItem(prev)}\u0000${normalizeItem(next)}\u0000s${search ? 1 : 0}\u0000e${engines}\u0000p4`,
+  )
   const digest = await crypto.subtle.digest('SHA-256', raw)
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('')
 }
@@ -146,18 +159,21 @@ export const Route = createFileRoute('/api/beats')({
           return json({ ok: true, verdict: 'duplicate', reason: '', source: 'rule' })
         }
 
-        const key = await cacheKeyFor(lang, prev, next)
+        const cfg = await resolveConfig()
+        const key = await cacheKeyFor(lang, prev, next, cfg.search, cfg.searchEngines)
         const cached = readCache(key)
         if (cached) return json({ ok: true, ...cached, cached: true })
 
-        const cfg = await resolveConfig()
+        // 联网检索只用于辨认生僻词/梗；失败或超时返回 null，判定照常进行
+        const context = cfg.search ? await searchContext(next, lang, cfg.searchEngines) : null
 
-        const outcome = await judgeWithLlm(cfg, prev, next, lang)
+        const outcome = await judgeWithLlm(cfg, prev, next, lang, context)
         if (outcome.status === 'ok') {
           const result: JudgeResult = {
             verdict: outcome.verdict,
             reason: outcome.reason,
             emoji: outcome.emoji,
+            spice: outcome.spice,
             source: 'ai',
           }
           writeCache(key, result)
@@ -174,7 +190,11 @@ export const Route = createFileRoute('/api/beats')({
           ok: true,
           verdict: 'unknown',
           reason: '',
-          source: outcome.status === 'unparsed' ? 'unparsed' : 'offline',
+          source: outcome.status === 'unparsed'
+            ? 'unparsed'
+            : outcome.status === 'timeout'
+              ? 'timeout'
+              : 'offline',
         })
       },
     },

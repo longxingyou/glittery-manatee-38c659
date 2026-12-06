@@ -131,7 +131,7 @@ export type SiteSettings = {
   customCss: string
 }
 
-export type BeatsLlmProvider = 'openai' | 'gemini' | 'anthropic'
+export type BeatsLlmProvider = 'openai' | 'openai-completions' | 'openai-responses' | 'openai-azure' | 'gemini' | 'anthropic'
 
 export type AdminSettings = SiteSettings & {
   adminEmails: string
@@ -145,6 +145,10 @@ export type AdminSettings = SiteSettings & {
   beatsModel: string
   /** 裁判 API key（仅管理员可见；留空则游戏降级为本地规则） */
   beatsApiKey: string
+  /** 是否允许裁判在判定前联网搜索（自建 SearXNG；搜索失败不影响判定） */
+  beatsSearch: boolean
+  /** 允许的 SearXNG 引擎（逗号分隔；空串 = 使用 SearXNG 默认引擎） */
+  beatsSearchEngines: string
 }
 
 export type AdminStatus = {

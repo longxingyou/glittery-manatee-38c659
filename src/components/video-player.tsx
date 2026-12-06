@@ -1376,9 +1376,14 @@ export function LibraryVideoPlayer({
       case 'End':
         consume(); seek(video?.duration ?? 0); return
       case ',':
-        consume(); stepFrame(-1); return
+        consume()
+        if (event.shiftKey) stepRate(-1); else stepFrame(-1)
+        return
       case '.':
-        consume(); stepFrame(1); return
+        consume()
+        // 部分键盘布局/输入法下 Shift+, . 仍上报 , .，这里一并兼容
+        if (event.shiftKey) stepRate(1); else stepFrame(1)
+        return
       case '<':
         consume(); stepRate(-1); return
       case '>':

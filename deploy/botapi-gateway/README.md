@@ -1,4 +1,7 @@
-# Syntax Garden 附件网关（本地 Telegram Bot API Server）— Zeabur 部署
+# Syntax Garden 附件网关（本地 Telegram Bot API Server）— Zeabur 历史方案
+
+> 2026-12 更新：生产网关已运行在 Azure VPS，发布流程以 `.trae/skills/deploy-sg-stack` 为准。
+> 本文件仅保留 Zeabur 历史部署步骤；`PUBLIC_ORIGIN` 请使用 `https://loong.me.uk`。
 
 把 Telegram 官方 Bot API 服务端以 `--local` 模式跑在 [Zeabur](https://zeabur.com)
 免费容器里：**上传单片上限 2000MB、下载无大小限制**。Worker 与浏览器只接触
@@ -53,7 +56,7 @@ gateway/server.mjs
 | `GATEWAY_SECRET` | 随机长串，与 Worker 的 `TG_GATEWAY_SECRET` 相同 |
 | `TELEGRAM_API_ID` | api_id（过渡期可用 Telegram 桌面端公开 id `17349`） |
 | `TELEGRAM_API_HASH` | 对应 hash（桌面端公开值 `344583e45741c457fe1862106095a5eb`） |
-| `PUBLIC_ORIGIN` | `https://wow.xn--fpr224a.mom` |
+| `PUBLIC_ORIGIN` | `https://loong.me.uk` |
 
 `GATEWAY_SECRET` 在本地 PowerShell 生成：
 

@@ -6,7 +6,7 @@
  * 任何一步失败都回报 ok:false，由 Worker 决定重试（最多 3 次）或置 failed。
  *
  * 环境变量（compose env_file .env）：
- *   WORKER_ORIGIN        站点公开源（如 https://wow.xn--fpr224a.mom）
+ *   WORKER_ORIGIN        站点公开源（如 https://loong.me.uk）
  *   CONVERTER_SECRET     与 Worker secret 相同
  *   GW_INTERNAL_ORIGIN   可选；同机 docker 网络地址 http://gateway:8080，
  *                        替换签名 URL 的 origin，省掉 Cloudflare 绕一圈

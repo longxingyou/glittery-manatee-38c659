@@ -33,7 +33,7 @@ mint 脚本读 `.dev.vars` 的 `DATABASE_URL` / `ADMIN_EMAILS`，直查 Neon（`
 ### 2. 启动本地 dev server
 
 ```powershell
-pnpm dev   # vite dev --port 3000，约 6s 就绪（日志出现 "VITE v7 ready"）
+pnpm dev   # vite dev --port 3000，约 10–20s 就绪（日志出现 "VITE v7 ready"）
 ```
 
 - dev 模式 HMR 自动生效，改代码后**不需要**重启（旧的 `vite preview 缓存 SSR bundle 必须重启`经验只适用于 preview）。

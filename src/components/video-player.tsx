@@ -11,6 +11,7 @@ import {
   RotateCcw,
   RotateCw,
   Settings2,
+  SkipForward,
   Volume1,
   Volume2,
   VolumeX,
@@ -27,7 +28,8 @@ import { useT } from '@/lib/i18n'
 // 字幕轨设为 hidden，监听 cuechange 自行渲染。
 // ──────────────────────────────────────────────
 
-const RATES = [0.75, 1, 1.25, 1.5, 2]
+// 与央视图文播放器一致：0.5–2.0，另保留 0.75 便于慢速听课
+const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2]
 const HIDE_DELAY = 2600
 const SKIP_SECONDS = 10
 const CC_SIZES = ['sm', 'md', 'lg'] as const
@@ -85,6 +87,7 @@ type VideoPref = {
   ccSize?: CaptionSize
   ccBg?: CaptionBg
   ccColor?: CaptionColor
+  loop?: boolean
 }
 
 function readPref(): VideoPref {
@@ -172,11 +175,15 @@ export function LibraryVideoPlayer({
   vtt,
   title,
   onClose,
+  onNext,
+  nextTitle,
 }: {
   src: string
   vtt?: string
   title: string
   onClose: () => void
+  onNext?: () => void
+  nextTitle?: string
 }) {
   const t = useT()
   const shellRef = React.useRef<HTMLDivElement>(null)
@@ -247,6 +254,7 @@ export function LibraryVideoPlayer({
   const [ccBg, setCcBg] = React.useState<CaptionBg>('none')
   const [ccColor, setCcColor] = React.useState<CaptionColor>('white')
   const [boostActive, setBoostActive] = React.useState(false)
+  const [loop, setLoop] = React.useState(false)
   const [slowLoad, setSlowLoad] = React.useState(false)
   const [announcement, setAnnouncement] = React.useState('')
   const [tapFlash, setTapFlash] = React.useState<{ side: 'back' | 'forward'; id: number } | null>(null)
@@ -285,6 +293,7 @@ export function LibraryVideoPlayer({
     if (pref.ccSize && CC_SIZES.includes(pref.ccSize)) setCcSize(pref.ccSize)
     if (pref.ccBg && CC_BGS.includes(pref.ccBg)) setCcBg(pref.ccBg)
     if (pref.ccColor && CC_COLORS.includes(pref.ccColor)) setCcColor(pref.ccColor)
+    if (pref.loop) setLoop(true)
     setVolume(video.volume)
     setMuted(video.muted)
     setRate(video.playbackRate)
@@ -982,6 +991,19 @@ export function LibraryVideoPlayer({
     revealChrome()
   }
 
+  // 单集循环（央视播放器同款）
+  const toggleLoop = () => {
+    const next = !loop
+    setLoop(next)
+    writePref({ loop: next })
+    announce(next ? t('video.loopOn') : t('video.loopOff'))
+    revealChrome()
+  }
+
+  React.useEffect(() => {
+    if (videoRef.current) videoRef.current.loop = loop
+  }, [loop, videoReady])
+
   // 手机长按 2 倍速（YouTube 触屏同款）：播放中长按临时加速，松开恢复
   const clearLongPress = () => {
     if (longPressTimerRef.current) {
@@ -1175,6 +1197,9 @@ export function LibraryVideoPlayer({
 
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (event.key === 'Escape') {
+      // 不要冒泡到资料库弹层：第一次 Esc 只关设置菜单 / 退出播放器，
+      // 避免菜单和整个视频弹窗被同一次按键一起关掉
+      event.stopPropagation()
       if (menuOpen) {
         setMenuOpen(false)
         return
@@ -1519,6 +1544,16 @@ export function LibraryVideoPlayer({
                         {rate === value && <Check size={13} />}
                       </button>
                     ))}
+                    <button
+                      type="button"
+                      role="menuitemcheckbox"
+                      aria-checked={loop}
+                      className={loop ? 'is-active' : ''}
+                      onClick={toggleLoop}
+                    >
+                      <span>{t('video.loop')}</span>
+                      {loop && <Check size={13} />}
+                    </button>
                     {Boolean(vtt) && (
                       <>
                         <span className="sg-video-menu-title">{t('video.captionSize')}</span>
@@ -1568,6 +1603,18 @@ export function LibraryVideoPlayer({
                   </div>
                 )}
               </div>
+
+              {onNext && (
+                <button
+                  type="button"
+                  className="sg-video-btn"
+                  onClick={onNext}
+                  aria-label={t('video.next')}
+                  title={nextTitle ? `${t('video.next')}: ${nextTitle}` : t('video.next')}
+                >
+                  <SkipForward size={18} />
+                </button>
+              )}
 
               {pipSupported && (
                 <button

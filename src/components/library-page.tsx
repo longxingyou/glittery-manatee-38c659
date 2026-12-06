@@ -213,6 +213,14 @@ export function LibraryPage() {
   const [videoCourses, setVideoCourses] = React.useState<Record<string, OpenLibraryVideo[]>>({})
   const videoPendingRef = React.useRef(new Set<string>())
 
+  // 当前播放视频的下一集（按课程内原始顺序）
+  const nextVideo = React.useMemo(() => {
+    if (!playing) return null
+    const list = videoCourses[playing.course.id] ?? []
+    const index = list.findIndex((item) => item.url === playing.video.url || item.num === playing.video.num)
+    return index >= 0 ? (list[index + 1] ?? null) : null
+  }, [playing, videoCourses])
+
   const [reader, setReader] = React.useState<Reader | null>(null)
 
   // 弹层焦点管理
@@ -1220,6 +1228,8 @@ export function LibraryPage() {
               vtt={playing.video.vtt}
               title={playing.video.title}
               onClose={() => setPlaying(null)}
+              onNext={nextVideo ? () => setPlaying({ course: playing.course, video: nextVideo }) : undefined}
+              nextTitle={nextVideo?.title}
             />
             <div className="lib-video-foot">
               <span>{playing.video.title}</span>

@@ -15,6 +15,9 @@ const FACE = '(=^･ω･^=)'
 // WIP 的 cabin-cat4.glb 约 200 MB，远超 Cloudflare 单资源 25 MiB 上限，
 // 已通过 public/.assetsignore 排除上传；部署前需要先压缩到 25 MiB 以下。
 const MODEL_URL = '/models/cabin-cat4.glb'
+// 跳跃 clip 单独导出，只含骨骼和一条 Jump 动画；加载失败时退回现有程序化 hop。
+// v 是手动版本号：重新烘焙 clip 后必须递增，避免浏览器缓存旧动画。
+const JUMP_URL = '/models/cabin-cat-jump.glb?v=8'
 type ThreeModule = typeof import('three')
 
 /**
@@ -397,7 +400,12 @@ export function CabinCat3D({ mood, bubble, onPet }: { mood: string; bubble?: str
         furBump.repeat.set(4, 4)
 
         const loader = new GLTFLoader()
-        const gltf = await loader.loadAsync(MODEL_URL)
+        if (import.meta.env.DEV) console.info('[cabin-cat] jump build v8（蓄力后坐 + 踮脚蹬地）')
+        const [gltf, jumpGltf] = await Promise.all([
+          loader.loadAsync(MODEL_URL),
+          // 跳跃动画是可选增强，缺失或损坏时不应该让整只猫加载失败。
+          loader.loadAsync(JUMP_URL).catch(() => null),
+        ])
         if (!alive) return
         const model = gltf.scene
 
@@ -541,7 +549,53 @@ export function CabinCat3D({ mood, bubble, onPet }: { mood: string; bubble?: str
 
         const mixer = new T.AnimationMixer(model)
         const idleClip = gltf.animations.find((clip) => /idle/i.test(clip.name))
-        if (idleClip) mixer.clipAction(idleClip).play()
+        const idleAction = idleClip ? mixer.clipAction(idleClip) : undefined
+        if (idleAction) idleAction.play()
+        // 跳跃：单独导出的一条骨骼动画，和 IdleCat 交叉淡入淡出。
+        const jumpClip = jumpGltf?.animations.find((clip) => /jump/i.test(clip.name))
+        let jumpAction: THREE.AnimationAction | undefined
+        if (jumpClip) {
+          jumpAction = mixer.clipAction(jumpClip)
+          jumpAction.setLoop(T.LoopOnce, 1)
+          jumpAction.clampWhenFinished = true
+        }
+        // 连续点击时排队：这一跳完整落地前不重置，否则空中会被拉回直腿并重复起跳。
+        let jumpQueued = false
+        let jumpClipActive = false
+        const canStartJump = () => hop > 0.999 && (!jumpAction || !jumpAction.isRunning())
+        const startJump = () => {
+          hop = 0
+          jumpQueued = false
+          if (!jumpAction) return
+          jumpAction.reset()
+          jumpAction.setEffectiveTimeScale(1)
+          jumpAction.setEffectiveWeight(1)
+          jumpAction.play()
+          // 只有 Idle 还在贡献姿势时才交叉淡入；重复点击时它已经是 0，
+          // 再调 crossFadeTo 会把直腿的 Idle 闪回空中（录屏里的“鬼畜”）。
+          if (idleAction && idleAction.getEffectiveWeight() > 0.01) {
+            idleAction.crossFadeTo(jumpAction, 0.08, false)
+          }
+          jumpClipActive = true
+        }
+        const requestJump = () => {
+          if (canStartJump()) startJump()
+          else jumpQueued = true
+        }
+        const onMixerFinished = (event: { action: THREE.AnimationAction }) => {
+          if (!jumpAction || event.action !== jumpAction) return
+          jumpClipActive = false
+          // 排队中的下一跳直接接上：结束帧和起始帧都是静止姿态，不会有跳变。
+          if (jumpQueued) {
+            startJump()
+            return
+          }
+          if (idleAction) {
+            jumpAction.fadeOut(0.2)
+            idleAction.reset().fadeIn(0.2).play()
+          }
+        }
+        mixer.addEventListener('finished', onMixerFinished)
         mixer.update(0)
         model.updateMatrixWorld(true)
 
@@ -584,22 +638,60 @@ export function CabinCat3D({ mood, bubble, onPet }: { mood: string; bubble?: str
           model.updateMatrixWorld(true)
         }
 
+        // ---- 腿部两骨 IK：拖动转身时把脚掌留在原地 ----
+        // 四条腿是独立的 FK 链；记下上/下段的世界长度，拖动时用解析 IK
+        // 把脚踝拉回捕获位置，膝盖按固定 pole 弯曲，而不是整条腿跟着身体转。
+        type LegIk = {
+          upper: THREE.Bone
+          lower: THREE.Bone
+          foot: THREE.Bone
+          pole: THREE.Vector3
+          l1: number
+          l2: number
+          target: THREE.Vector3
+          footQ: THREE.Quaternion
+        }
+        const legIk: LegIk[] = []
+        {
+          const specs: Array<[string, string, string, THREE.Vector3]> = [
+            // 模型局部 X 朝前、Y 朝上；前腿肘向后，后腿膝向前。
+            ['L_Leg_Upper', 'L_Leg_Lower', 'L_Foot', new T.Vector3(-1, 0.2, 0)],
+            ['R_Leg_Upper', 'R_Leg_Lower', 'R_Foot', new T.Vector3(-1, 0.2, 0)],
+            ['L_BLeg_Upper', 'L_BLeg_Lower', 'L_BFoot', new T.Vector3(1, 0.2, 0)],
+            ['R_BLeg_Upper', 'R_BLeg_Lower', 'R_BFoot', new T.Vector3(1, 0.2, 0)],
+          ]
+          const upPos = new T.Vector3()
+          const lowPos = new T.Vector3()
+          const footPos = new T.Vector3()
+          for (const [upperName, lowerName, footName, pole] of specs) {
+            const upper = model.getObjectByName(upperName) as THREE.Bone | undefined
+            const lower = model.getObjectByName(lowerName) as THREE.Bone | undefined
+            const foot = model.getObjectByName(footName) as THREE.Bone | undefined
+            if (!upper || !lower || !foot) continue
+            upper.getWorldPosition(upPos)
+            lower.getWorldPosition(lowPos)
+            foot.getWorldPosition(footPos)
+            // 换回模型局部长度，动画里呼吸缩放时再乘当前缩放。
+            legIk.push({
+              upper,
+              lower,
+              foot,
+              pole,
+              l1: upPos.distanceTo(lowPos) / scale,
+              l2: lowPos.distanceTo(footPos) / scale,
+              target: new T.Vector3(),
+              footQ: new T.Quaternion(),
+            })
+          }
+        }
+
         const headBone = model.getObjectByName('Head') as THREE.Bone | undefined
         const headBaseQ = headBone ? headBone.quaternion.clone() : null
-        // 脖子参与转头：IdleCat 每帧都会写 Neck 轨道，所以在它之后叠加世界空间增量不会累积。
+        // 脖子参与转头：叠加世界空间增量，但必须先回到基准朝向。
+        // 不能依赖 IdleCat 每帧写 Neck——跳跃片段或淡出期间它可能不再驱动，
+        // 那样增量会逐帧累积，头就会一直朝一个方向转。
         const neckBone = model.getObjectByName('Neck') as THREE.Bone | undefined
-        // 四肢链：跳起收腿、转身滞后都要直接驱动上/下段和脚掌。
-        const legChains = [
-          { upper: 'L_Leg_Upper', lower: 'L_Leg_Lower', foot: 'L_Foot', front: true },
-          { upper: 'R_Leg_Upper', lower: 'R_Leg_Lower', foot: 'R_Foot', front: true },
-          { upper: 'L_BLeg_Upper', lower: 'L_BLeg_Lower', foot: 'L_BFoot', front: false },
-          { upper: 'R_BLeg_Upper', lower: 'R_BLeg_Lower', foot: 'R_BFoot', front: false },
-        ].map((chain) => ({
-          front: chain.front,
-          upper: model.getObjectByName(chain.upper) as THREE.Bone | undefined,
-          lower: model.getObjectByName(chain.lower) as THREE.Bone | undefined,
-          foot: model.getObjectByName(chain.foot) as THREE.Bone | undefined,
-        }))
+        const neckBaseQ = neckBone ? neckBone.quaternion.clone() : null
         // 尾巴是 4 节骨骼；从根到梢做行波，并让末端延迟跟随身体转向。
         const tailBones = ['tail1', 'tail2', 'tail3', 'tail4', 'TailTip'].map(
           (name) => model.getObjectByName(name) as THREE.Bone | undefined,
@@ -943,10 +1035,6 @@ export function CabinCat3D({ mood, bubble, onPet }: { mood: string; bubble?: str
         let notice = 0
         let petPulse = 0
         let tailFlick = 0
-        // 转身时腿相对身体的滞后角（世界空间绕竖轴）。
-        let legBraceLag = 0
-        // 转身加速时的重心侧倾，让整个身体不是一块刚体。
-        let dragLean = 0
         let prevPointerX = 0
         let prevPointerY = 0
         let pointerInside = false
@@ -961,6 +1049,17 @@ export function CabinCat3D({ mood, bubble, onPet }: { mood: string; bubble?: str
         let dragStartYaw = 0
         let dragDistance = 0
         let lastInteract = performance.now()
+        // 脚掌 IK：拖动开始时记录身体朝向和四只脚的落点，松手后 0.25s 内淡出。
+        let legIkActive = false
+        let legIkWeight = 0
+        let legIkYaw = 0
+        const captureLegTargets = () => {
+          legIkYaw = bodyYaw
+          for (const leg of legIk) {
+            leg.foot.getWorldPosition(leg.target)
+            leg.foot.getWorldQuaternion(leg.footQ)
+          }
+        }
 
         const onPointerDown = (event: PointerEvent) => {
           dragging = true
@@ -1000,7 +1099,8 @@ export function CabinCat3D({ mood, bubble, onPet }: { mood: string; bubble?: str
         }
         const onPointerUp = (event: PointerEvent) => {
           if (dragging && dragDistance < 8) {
-            hop = 0
+            // 连续点击时排队到这一跳结束；不会再空中重置 hop 或动画。
+            requestJump()
             headPitchVel += 1.6
             // 被摸：低头靠向手、眯眼、耳朵放松、尾尖轻甩，由 petPulse 平滑衰减。
             petPulse = 1
@@ -1008,11 +1108,11 @@ export function CabinCat3D({ mood, bubble, onPet }: { mood: string; bubble?: str
             spawnHeart()
             petRef.current()
           } else if (dragging) {
-            // 转完身落定时压下重心、尾巴跟一下，像是把脚重新踩稳。
+            // 转完身落定时尾巴跟一下。
             tailFlick = Math.max(tailFlick, 0.55)
-            landSquash = Math.max(landSquash, 0.4)
           }
           dragging = false
+          legIkActive = false
           lastInteract = performance.now()
           host.releasePointerCapture?.(event.pointerId)
         }
@@ -1043,24 +1143,37 @@ export function CabinCat3D({ mood, bubble, onPet }: { mood: string; bubble?: str
         const parentQ = new T.Quaternion()
         const worldDeltaQ = new T.Quaternion()
         const tmpEuler = new T.Euler()
-        // 腿部增量：绕猫的侧向轴收腿（世界空间），再绕竖轴做转身滞后。
-        const legUpAxis = new T.Vector3(0, 1, 0)
-        const lateralAxis = new T.Vector3(0, 0, 1)
-        const legYawQ = new T.Quaternion()
-        const legPitchQ = new T.Quaternion()
-        const applyLegDelta = (bone: THREE.Bone, pitch: number, yaw: number) => {
-          if (!pitch && !yaw) return
+        // 腿部 IK 的临时量：每帧复用，避免在 RAF 里反复分配。
+        const legIkQuat = new T.Quaternion()
+        const legIkFootTarget = new T.Quaternion()
+        const legIkFootQ = new T.Quaternion()
+        const legIkParentQ = new T.Quaternion()
+        const legIkWorldQ = new T.Quaternion()
+        const legIkDeltaQ = new T.Quaternion()
+        const legIkModelQ = new T.Quaternion()
+        const legIkAxis = new T.Vector3(0, 1, 0)
+        const legIkY = new T.Vector3(0, 1, 0)
+        const legIkHip = new T.Vector3()
+        const legIkHead = new T.Vector3()
+        const legIkAnkle = new T.Vector3()
+        const legIkTarget = new T.Vector3()
+        const legIkDir = new T.Vector3()
+        const legIkPole = new T.Vector3()
+        const legIkKnee = new T.Vector3()
+        // 只把骨头自身的 Y 轴旋到目标方向，保留原有 roll，扭转最小。
+        const aimBone = (bone: THREE.Bone, target: THREE.Vector3) => {
           const parent = bone.parent
           if (!parent) return
-          if (yaw) legYawQ.setFromAxisAngle(legUpAxis, yaw)
-          else legYawQ.identity()
-          if (pitch) legPitchQ.setFromAxisAngle(lateralAxis, pitch)
-          else legPitchQ.identity()
-          legYawQ.multiply(legPitchQ)
-          parent.getWorldQuaternion(parentQ)
-          bone.getWorldQuaternion(tmpQ)
-          tmpQ.premultiply(legYawQ)
-          bone.quaternion.copy(parentQ.invert().multiply(tmpQ))
+          bone.getWorldPosition(legIkHead)
+          legIkDir.subVectors(target, legIkHead)
+          if (legIkDir.lengthSq() < 1e-10) return
+          legIkDir.normalize()
+          bone.getWorldQuaternion(legIkWorldQ)
+          legIkY.set(0, 1, 0).applyQuaternion(legIkWorldQ)
+          legIkDeltaQ.setFromUnitVectors(legIkY, legIkDir)
+          legIkWorldQ.premultiply(legIkDeltaQ)
+          parent.getWorldQuaternion(legIkParentQ).invert()
+          bone.quaternion.copy(legIkParentQ.multiply(legIkWorldQ))
           bone.updateMatrixWorld(true)
         }
         let lastMood = moodRef.current
@@ -1083,27 +1196,34 @@ export function CabinCat3D({ mood, bubble, onPet }: { mood: string; bubble?: str
 
           if (current !== lastMood) {
             if (current === 'poke') {
-              hop = 0
+              if (hop > 0.999) hop = 0
               for (let index = 0; index < 3; index += 1) spawnHeart()
             } else if (current === 'purr') {
               squash = 1
               spawnHeart()
             } else if (current === 'owo') {
-              hop = 0
+              if (hop > 0.999) hop = 0
             }
             lastMood = current
           }
           squash *= Math.exp(-10 * dt)
-          if (hop < 1) hop = Math.min(1, hop + dt * 2.4)
+          // 跳跃 clip 期间放慢到 1.5/s（整跳 0.667s），给 0.28s 的深蹲留出可见时间。
+          if (hop < 1) hop = Math.min(1, hop + dt * (jumpClipActive ? 1.5 : 2.4))
           // 只在真正触地的那一帧触发一次落地压缩；不要等 mood 切到 purr 再压。
           const airborne = hop < 0.999
           if (wasAirborne && !airborne) {
+            // 跳跃 clip 已经不带落地屈腿，这里交给整体挤压做落地反馈。
             landSquash = 1
             tailSettle = 1
           }
           wasAirborne = airborne
           landSquash *= Math.exp(-dt * 12)
-          const hopY = Math.sin(hop * Math.PI) * 0.12
+          // 跳跃 clip 播放时前 0.175s 留在地面完成蹲下和蹬地，然后才起跳；
+          // 普通 mood hop 保持原来的即时弧线。
+          const hopArc = jumpClipActive ? Math.max(0, Math.min(1, (hop - 0.42) / 0.58)) : hop
+          const hopY = Math.sin(hopArc * Math.PI) * 0.12
+          // 没有 clip 时的排队跳跃：等这一跳落地再起跳。
+          if (jumpQueued && canStartJump()) startJump()
 
           // 一次性反应衰减：notice 是“注意到指针”的耳朵/尾尖反应，petPulse 是被摸后的靠头与眯眼。
           notice *= Math.exp(-dt * 3.2)
@@ -1177,16 +1297,105 @@ export function CabinCat3D({ mood, bubble, onPet }: { mood: string; bubble?: str
           headPitch += Math.sin(elapsed * 1.7) * 0.003
 
           bodyYaw += (bodyYawTarget + headYaw * 0.18 - bodyYaw) * 0.07
-          // 只有身体还在追赶目标角度时才侧倾，转到位后自动回正；幅度压小避免脚掌切进地面。
-          const leanTarget = Math.max(-0.035, Math.min(0.035, (bodyYawTarget - bodyYaw) * 0.3))
-          dragLean += (leanTarget - dragLean) * Math.min(1, dt * 6)
 
-          mixer.timeScale = current === 'sleep' ? 0.35 : current === 'cry' || current === 'sad' ? 0.6 : 1
+          const breath = current === 'sleep' ? 0.006 : 0.01
+          // 落地压缩只持续很短的一下；purr 的挤压不再作用到身体，避免落地后又被压一下。
+          const stretchXZ = 1 + landSquash * 0.025
+          // 呼吸/落地压缩是绕模型原点缩放；按同一比例抬高原点，爪子才始终踩在地面上。
+          const breathScale = 1 + Math.sin(elapsed * 1.6) * breath - landSquash * 0.035
+          // 脚掌要钉住，身体就得留一点屈膝余量：转身时轻微下蹲，角度越大蹲得越明显。
+          // 只有拖动超过阈值、且不在跳跃中才接管四只脚；单击保持原来的 FK hop。
+          if (dragging && !legIkActive && hop > 0.999 && dragDistance > 6) {
+            legIkActive = true
+            captureLegTargets()
+          }
+          // 起跳后快速放手，避免脚掌把 hop 按在地上；普通松手则慢一点淡出。
+          const legIkWanted = legIkActive && hop > 0.999 ? 1 : 0
+          legIkWeight += (legIkWanted - legIkWeight) * Math.min(1, dt * (legIkWanted ? 16 : hop < 0.999 ? 30 : 5))
+          if (legIkWeight < 0.001) legIkWeight = 0
+          const legIkYawDelta = bodyYaw - legIkYaw
+          // 小角度时脚掌固定；大角度时脚掌按比例跟着身体转，像原地倒脚而不是滑过去。
+          const legIkFollow = Math.min(1, Math.abs(legIkYawDelta) / 0.55)
+          const legIkCrouch = legIkWeight * 0.06 * Math.min(1, Math.abs(legIkYawDelta) / 0.35)
+
+          // 先把模型变换落到节点上，IK 才能拿到本帧真实的髋位置。
+          model.scale.set(
+            scale * stretchXZ,
+            scale * breathScale,
+            scale * stretchXZ,
+          )
+          model.position.y = catBaseY * breathScale + hopY - legIkCrouch
+          model.rotation.y = baseYaw + bodyYaw
+          model.rotation.z =
+            headYaw * 0.03 + (current === 'purr' ? Math.sin(elapsed * 16) * 0.01 : Math.sin(elapsed * 0.8) * 0.006)
+
+          // 跳跃必须和 hop 的升降同速；睡觉/低沉时也不要把整段跳跃放慢。
+          mixer.timeScale = jumpClipActive
+            ? 1
+            : current === 'sleep' ? 0.35 : current === 'cry' || current === 'sad' ? 0.6 : 1
           mixer.update(dt)
           model.updateMatrixWorld(true)
 
+          // 解析两骨 IK：脚踝目标 = 捕获落点绕模型竖轴跟一部分转身，
+          // 再和当前动画脚位按权重混合；膝盖由 pole 决定朝前/朝后弯。
+          if (legIkWeight > 0 && legIk.length) {
+            const yawAngle = legIkYawDelta * legIkFollow
+            const cosYaw = Math.cos(yawAngle)
+            const sinYaw = Math.sin(yawAngle)
+            legIkQuat.setFromAxisAngle(legIkAxis, yawAngle)
+            model.getWorldQuaternion(legIkModelQ)
+            const pivotX = model.position.x
+            const pivotZ = model.position.z
+            for (const leg of legIk) {
+              const dx = leg.target.x - pivotX
+              const dz = leg.target.z - pivotZ
+              legIkTarget.set(
+                pivotX + dx * cosYaw + dz * sinYaw,
+                leg.target.y,
+                pivotZ - dx * sinYaw + dz * cosYaw,
+              )
+              leg.foot.getWorldPosition(legIkAnkle)
+              legIkTarget.lerpVectors(legIkAnkle, legIkTarget, legIkWeight)
+              legIkFootTarget.copy(leg.footQ).premultiply(legIkQuat)
+              leg.foot.getWorldQuaternion(legIkFootQ)
+              legIkFootQ.slerp(legIkFootTarget, legIkWeight)
+
+              leg.upper.getWorldPosition(legIkHip)
+              legIkDir.subVectors(legIkTarget, legIkHip)
+              let dist = legIkDir.length()
+              if (dist < 1e-5) continue
+              const l1 = leg.l1 * model.scale.y
+              const l2 = leg.l2 * model.scale.y
+              const maxDist = (l1 + l2) * 0.999
+              const minDist = Math.abs(l1 - l2) + 0.002
+              legIkDir.divideScalar(dist)
+              if (dist > maxDist || dist < minDist) {
+                dist = Math.max(minDist, Math.min(maxDist, dist))
+                legIkTarget.copy(legIkHip).addScaledVector(legIkDir, dist)
+              }
+              legIkPole.copy(leg.pole).applyQuaternion(legIkModelQ)
+              legIkPole.addScaledVector(legIkDir, -legIkPole.dot(legIkDir))
+              if (legIkPole.lengthSq() < 1e-6) {
+                legIkPole.set(0, 1, 0).addScaledVector(legIkDir, -legIkDir.y)
+              }
+              legIkPole.normalize()
+              const along = (l1 * l1 - l2 * l2 + dist * dist) / (2 * dist)
+              const bend = Math.sqrt(Math.max(0, l1 * l1 - along * along))
+              legIkKnee.copy(legIkHip).addScaledVector(legIkDir, along).addScaledVector(legIkPole, bend)
+
+              aimBone(leg.upper, legIkKnee)
+              aimBone(leg.lower, legIkTarget)
+              const footParent = leg.foot.parent
+              if (footParent) {
+                footParent.getWorldQuaternion(legIkParentQ).invert()
+                leg.foot.quaternion.copy(legIkParentQ.multiply(legIkFootQ))
+                leg.foot.updateMatrixWorld(true)
+              }
+            }
+          }
+
           // 脖子先转一部分、头再补足剩余角度：头快、脖子慢半拍，转头时整段脖子跟着走，
-          // 不再像只有一颗头在硬拧。Neck 每帧都有动画轨道，这里的增量不会被累积。
+          // 不再像只有一颗头在硬拧。每帧先回到基准朝向，跳跃/淡出期间也不会累积。
           const neckFollow = Math.min(1, dt * 11)
           neckYawLag += (headYaw - neckYawLag) * neckFollow
           neckPitchLag += (headPitch - neckPitchLag) * neckFollow
@@ -1195,6 +1404,7 @@ export function CabinCat3D({ mood, bubble, onPet }: { mood: string; bubble?: str
           const neckPitchShare = neckPitchLag * 0.24
           const neckRollShare = neckRollLag * 0.3
           if (neckBone) {
+            if (neckBaseQ) neckBone.quaternion.copy(neckBaseQ)
             const parent = neckBone.parent
             if (parent) {
               parent.getWorldQuaternion(parentQ).invert()
@@ -1221,24 +1431,6 @@ export function CabinCat3D({ mood, bubble, onPet }: { mood: string; bubble?: str
               headBone.quaternion.copy(parentQ.multiply(tmpQ))
               headBone.updateMatrixWorld(true)
             }
-          }
-
-          // 四肢：跳起时四腿收拢、落地前伸回；转身时腿比身体慢半拍，像在撑住重心。
-          // air 同时乘上高度系数，避免刚离地/快落地时腿还在收、脚掌蹭到地面。
-          const air = Math.sin(hop * Math.PI) * Math.min(1, hopY / 0.05)
-          const braceTarget = Math.max(-0.12, Math.min(0.12, -(bodyYawTarget - bodyYaw) * 0.35))
-          legBraceLag += (braceTarget - legBraceLag) * Math.min(1, dt * 12)
-          lateralAxis.set(Math.sin(baseYaw + bodyYaw), 0, Math.cos(baseYaw + bodyYaw))
-          for (const chain of legChains) {
-            if (!chain.upper || !chain.lower) continue
-            // 侧向轴正方向 = 向前摆；前腿向后收、后腿向前收，下段再折一次。
-            const pitch = air * (chain.front ? -0.28 : 0.22)
-            const fold = air * (chain.front ? -0.5 : -0.45)
-            const yaw = legBraceLag * (chain.front ? 1 : 0.7)
-            applyLegDelta(chain.upper, pitch, yaw)
-            applyLegDelta(chain.lower, fold, 0)
-            // 脚掌反向抵消一部分折叠，空中仍然朝下而不是翻到背上。
-            if (chain.foot) applyLegDelta(chain.foot, -(pitch + fold) * 0.55, 0)
           }
 
           // 眼睑骨眨眼：上睑完成主要闭合，下睑轻微上抬；左右眼有几十毫秒相位差。
@@ -1397,22 +1589,6 @@ export function CabinCat3D({ mood, bubble, onPet }: { mood: string; bubble?: str
             bone.quaternion.multiply(tailQ)
           }
 
-          const breath = current === 'sleep' ? 0.006 : 0.01
-          // 落地压缩只持续很短的一下；purr 的挤压不再作用到身体，避免落地后又被压一下。
-          const stretchXZ = 1 + landSquash * 0.025
-          // 呼吸/落地压缩是绕模型原点缩放；按同一比例抬高原点，爪子才始终踩在地面上。
-          const breathScale = 1 + Math.sin(elapsed * 1.6) * breath - landSquash * 0.035
-          model.scale.set(
-            scale * stretchXZ,
-            scale * breathScale,
-            scale * stretchXZ,
-          )
-          model.position.y = catBaseY * breathScale + hopY
-          model.rotation.y = baseYaw + bodyYaw
-          model.rotation.z =
-            headYaw * 0.03 + dragLean
-            + (current === 'purr' ? Math.sin(elapsed * 16) * 0.01 : Math.sin(elapsed * 0.8) * 0.006)
-
           if (current === 'sleep') {
             zTimer -= dt
             if (zTimer <= 0) {
@@ -1449,6 +1625,7 @@ export function CabinCat3D({ mood, bubble, onPet }: { mood: string; bubble?: str
           host.removeEventListener('pointerleave', onLeave)
           zTexture.dispose()
           furBump.dispose()
+          mixer.removeEventListener('finished', onMixerFinished)
           mixer.stopAllAction()
           scene.traverse((object) => {
             const mesh = object as THREE.Mesh

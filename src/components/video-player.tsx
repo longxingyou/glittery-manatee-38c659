@@ -31,6 +31,8 @@ import { useT } from '@/lib/i18n'
 
 // 与央视图文播放器一致：0.5–2.0，另保留 0.75 便于慢速听课
 const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2]
+// 首帧封面缓存（同一视频重复打开时不再重新抓取）
+const posterCache = new Map<string, string>()
 const HIDE_DELAY = 2600
 const SKIP_SECONDS = 10
 const CC_SIZES = ['sm', 'md', 'lg'] as const
@@ -262,6 +264,7 @@ export function LibraryVideoPlayer({
   const [autoNext, setAutoNext] = React.useState(false)
   const [nextCountdown, setNextCountdown] = React.useState<number | null>(null)
   const [theater, setTheater] = React.useState(false)
+  const [poster, setPoster] = React.useState<string | null>(null)
   const [slowLoad, setSlowLoad] = React.useState(false)
   const [announcement, setAnnouncement] = React.useState('')
   const [tapFlash, setTapFlash] = React.useState<{ side: 'back' | 'forward'; id: number } | null>(null)
@@ -405,6 +408,71 @@ export function LibraryVideoPlayer({
     const timer = window.setTimeout(() => setSlowLoad(true), 8000)
     return () => window.clearTimeout(timer)
   }, [src, videoReady])
+
+  // 首帧封面：用独立的 crossOrigin 探针视频截一帧，避免污染主视频
+  // （主视频不设 crossOrigin，CORS 头偶发缺失时仍能正常播放）
+  React.useEffect(() => {
+    const cached = posterCache.get(src)
+    if (cached) { setPoster(cached); return }
+    setPoster(null)
+    let cancelled = false
+    const probe = document.createElement('video')
+    probe.crossOrigin = 'anonymous'
+    probe.preload = 'metadata'
+    probe.muted = true
+    probe.playsInline = true
+    probe.style.cssText = 'position:fixed;left:-9999px;top:0;width:2px;height:2px;opacity:0;pointer-events:none'
+    document.body.appendChild(probe)
+    let timer = 0
+    const cleanup = () => {
+      window.clearTimeout(timer)
+      try { probe.pause() } catch { /* 忽略 */ }
+      probe.removeAttribute('src')
+      try { probe.load() } catch { /* 忽略 */ }
+      probe.remove()
+    }
+    let attempts = 0
+    const capture = () => {
+      if (cancelled) return
+      try {
+        const width = probe.videoWidth
+        const height = probe.videoHeight
+        // seeked 后帧可能还没解码完成，短暂重试比直接放弃稳
+        if (!width || !height || probe.readyState < 2) {
+          if (attempts++ < 30) { window.setTimeout(capture, 250); return }
+          cleanup()
+          return
+        }
+        const canvas = document.createElement('canvas')
+        const scale = Math.min(1, 720 / width)
+        canvas.width = Math.max(1, Math.round(width * scale))
+        canvas.height = Math.max(1, Math.round(height * scale))
+        const ctx = canvas.getContext('2d')
+        if (!ctx) { cleanup(); return }
+        ctx.drawImage(probe, 0, 0, canvas.width, canvas.height)
+        const data = canvas.toDataURL('image/jpeg', 0.72)
+        posterCache.set(src, data)
+        if (!cancelled) setPoster(data)
+      } catch { /* 跨域或解码失败：静默放弃封面 */ }
+      cleanup()
+    }
+    const seek = () => {
+      if (cancelled) return
+      const duration = probe.duration
+      try {
+        // 跳过片头可能存在的黑场，取 10% 处（最多 3 秒）
+        if (Number.isFinite(duration) && duration > 4) probe.currentTime = Math.min(3, duration / 10)
+        else capture()
+      } catch { capture() }
+    }
+    probe.addEventListener('loadedmetadata', seek, { once: true })
+    probe.addEventListener('seeked', capture, { once: true })
+    probe.addEventListener('error', cleanup, { once: true })
+    timer = window.setTimeout(cleanup, 20000)
+    probe.src = src
+    probe.load()
+    return () => { cancelled = true; cleanup() }
+  }, [src])
 
   React.useEffect(() => () => {
     if (tapTimerRef.current) window.clearTimeout(tapTimerRef.current)
@@ -1372,6 +1440,11 @@ export function LibraryVideoPlayer({
         />
 
         <canvas ref={canvasRef} className={`sg-video-canvas${useCanvas ? ' is-on' : ''}`} aria-hidden="true" />
+
+        {/* 首帧封面：未开始播放时替代黑屏；开始播放后自动让位给画面 */}
+        {poster && !playing && time < 0.05 && !failed && (
+          <img className="sg-video-poster" src={poster} alt="" aria-hidden="true" draggable={false} />
+        )}
 
         {/* 透明点击层：让点击落在按钮而不是 <video> 上，降低国产浏览器接管原生播放器的概率 */}
         <button

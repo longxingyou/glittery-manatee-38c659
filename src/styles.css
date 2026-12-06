@@ -6702,6 +6702,11 @@ body.sg-xdnmb-imm .admin-content { padding: 10px 12px 64px; }
 .sg-video-el.is-canvas-source { inset: auto; left: 0; top: 0; width: 2px; height: 2px; opacity: 0; pointer-events: none; }
 .sg-video-canvas { display: none; position: absolute; inset: 0; width: 100%; height: 100%; background: #000; }
 .sg-video-canvas.is-on { display: block; }
+/* 首帧封面：位于画面之上、透明点击层之下 */
+.sg-video-poster {
+  position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%;
+  object-fit: contain; background: #000; pointer-events: none;
+}
 .sg-video-tap {
   position: absolute; inset: 0; z-index: 1; border: 0; padding: 0; background: transparent;
   cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;

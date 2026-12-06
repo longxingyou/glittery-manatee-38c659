@@ -275,6 +275,21 @@ export function LibraryVideoPlayer({
 
   const announce = React.useCallback((message: string) => { setAnnouncement(message) }, [])
 
+  // 键盘操作反馈：顶部小胶囊，1.5 秒自动消失，不挡画面
+  const [osd, setOsd] = React.useState<{ text: string; seq: number } | null>(null)
+  const osdTimer = React.useRef(0)
+  const osdSeq = React.useRef(0)
+  const showOsd = React.useCallback((text: string) => {
+    if (!text) return
+    osdSeq.current += 1
+    setOsd({ text, seq: osdSeq.current })
+    if (osdTimer.current) window.clearTimeout(osdTimer.current)
+    osdTimer.current = window.setTimeout(() => setOsd(null), 1500)
+  }, [])
+  React.useEffect(() => () => {
+    if (osdTimer.current) window.clearTimeout(osdTimer.current)
+  }, [])
+
   // 播报播放/暂停状态（首次挂载不播报，避免打开就念一句）
   React.useEffect(() => {
     if (prevPlayingRef.current === null) { prevPlayingRef.current = playing; return }
@@ -988,7 +1003,9 @@ export function LibraryVideoPlayer({
   const nudgeVolume = (delta: number) => {
     const video = videoRef.current
     if (!video) return
-    setVolumeTo(Math.round((video.volume + delta) * 100) / 100)
+    const next = Math.max(0, Math.min(1, Math.round((video.volume + delta) * 100) / 100))
+    setVolumeTo(next)
+    showOsd(next === 0 ? t('video.osd.muted') : t('video.osd.volume', { value: Math.round(next * 100) }))
     revealChrome()
   }
 
@@ -1025,7 +1042,10 @@ export function LibraryVideoPlayer({
     const next = direction > 0
       ? RATE_STEPS.find((value) => value > current + 0.001)
       : [...RATE_STEPS].reverse().find((value) => value < current - 0.001)
-    if (next != null) changeRate(next)
+    if (next != null) {
+      changeRate(next)
+      showOsd(t('video.osd.speed', { value: rateLabel(next) }))
+    }
   }
 
   // , / . 逐帧步进（仅暂停时逐帧，播放中先暂停）
@@ -1356,7 +1376,9 @@ export function LibraryVideoPlayer({
     // 数字 0–9 跳到对应百分比（与 YouTube 一致）
     if (/^[0-9]$/.test(key)) {
       consume()
-      seek((Number(key) / 10) * (video?.duration ?? 0))
+      const target = (Number(key) / 10) * (video?.duration ?? 0)
+      seek(target)
+      showOsd(t('video.osd.jump', { time: formatTime(target) }))
       return
     }
     switch (key) {
@@ -1364,17 +1386,17 @@ export function LibraryVideoPlayer({
       case 'Enter':
         consume(); togglePlay(); return
       case 'ArrowLeft':
-        consume(); skip(-5); return
+        consume(); skip(-5); showOsd(t('video.osd.back', { n: 5 })); return
       case 'ArrowRight':
-        consume(); skip(5); return
+        consume(); skip(5); showOsd(t('video.osd.forward', { n: 5 })); return
       case 'ArrowUp':
         consume(); nudgeVolume(0.05); return
       case 'ArrowDown':
         consume(); nudgeVolume(-0.05); return
       case 'Home':
-        consume(); seek(0); return
+        consume(); seek(0); showOsd(t('video.osd.start')); return
       case 'End':
-        consume(); seek(video?.duration ?? 0); return
+        consume(); seek(video?.duration ?? 0); showOsd(t('video.osd.end')); return
       case ',':
         consume()
         if (event.shiftKey) stepRate(-1); else stepFrame(-1)
@@ -1392,10 +1414,21 @@ export function LibraryVideoPlayer({
         break
     }
     if (lower === 'k') { consume(); togglePlay() }
-    else if (lower === 'j') { consume(); skip(-SKIP_SECONDS) }
-    else if (lower === 'l') { consume(); skip(SKIP_SECONDS) }
-    else if (lower === 'c') { consume(); toggleCc() }
-    else if (lower === 'm') { consume(); toggleMute() }
+    else if (lower === 'j') { consume(); skip(-SKIP_SECONDS); showOsd(t('video.osd.back', { n: SKIP_SECONDS })) }
+    else if (lower === 'l') { consume(); skip(SKIP_SECONDS); showOsd(t('video.osd.forward', { n: SKIP_SECONDS })) }
+    else if (lower === 'c') {
+      consume()
+      if (!ccAvailable) showOsd(t('video.osd.ccUnavailable'))
+      else {
+        toggleCc()
+        showOsd(ccOn ? t('video.osd.ccOff') : t('video.osd.ccOn'))
+      }
+    }
+    else if (lower === 'm') {
+      consume()
+      toggleMute()
+      showOsd(video?.muted ? t('video.osd.muted') : t('video.osd.unmuted'))
+    }
     else if (lower === 'f') { consume(); void toggleFullscreen() }
     else if (lower === 't') { consume(); toggleTheater() }
     else if (lower === 'p' && pipSupported) { consume(); void togglePip() }
@@ -1897,6 +1930,10 @@ export function LibraryVideoPlayer({
           </div>
         </div>
       </div>
+
+      {osd && (
+        <div key={osd.seq} className="sg-video-osd" aria-hidden="true">{osd.text}</div>
+      )}
 
       {helpOpen && (
         <div

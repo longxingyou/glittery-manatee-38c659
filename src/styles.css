@@ -5915,7 +5915,7 @@ body.sg-xdnmb-imm .admin-content { padding: 10px 12px 64px; }
 }
 .cabin-runner-head button { border: 0; background: none; color: var(--term-faint); font-size: 16px; cursor: pointer; }
 .cabin-runner-hud {
-  display: flex; align-items: center; gap: 16px; padding: 7px 12px;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; padding: 7px 12px;
   border-bottom: 1px solid #17212c; background: #0a1018;
   color: var(--term-faint); font: 9px var(--term-mono);
 }
@@ -5985,6 +5985,25 @@ body.sg-xdnmb-imm .admin-content { padding: 10px 12px 64px; }
   font: 11px var(--term-mono); text-shadow: 0 0 8px rgba(227, 209, 138, .7);
   animation: cabin-token-float 1.2s ease-in-out infinite;
 }
+.cabin-runner-plus {
+  position: absolute; z-index: 5; pointer-events: none;
+  color: var(--term-green); font: 10px var(--term-mono);
+  text-shadow: 0 0 8px rgba(63, 185, 80, .65);
+  animation: cabin-runner-plus .8s ease forwards;
+}
+.cabin-runner-stage.is-hit { animation: cabin-runner-hit .32s ease; }
+@keyframes cabin-runner-plus {
+  0% { opacity: 0; transform: translateY(4px); }
+  20% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(-18px); }
+}
+@keyframes cabin-runner-hit {
+  0%, 100% { transform: translate(0, 0); }
+  20% { transform: translate(-4px, 2px); }
+  40% { transform: translate(3px, -2px); }
+  60% { transform: translate(-2px, 1px); }
+  80% { transform: translate(2px, 0); }
+}
 .cabin-runner-overlay {
   position: absolute; inset: 0; z-index: 4;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
@@ -6030,14 +6049,14 @@ body.sg-xdnmb-imm .admin-content { padding: 10px 12px 64px; }
   color: var(--term-green); font: 10px var(--term-mono); cursor: pointer;
 }
 
-/* 桌宠面板 */
+/* 桌宠面板：左猫右仪表；高度跟随面板，全屏时不再留大片空白 */
 .cabin-pet-stage {
   flex: 1; min-height: 0; display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(180px, .85fr);
-  gap: 18px; align-items: center; padding: 8px 6px 14px;
+  grid-template-columns: minmax(0, 1fr) minmax(200px, 280px);
+  gap: 18px; align-items: stretch; padding: 8px 6px 14px;
 }
 .cabin-cat3d {
-  position: relative; width: 100%; height: 280px; min-width: 0;
+  position: relative; width: 100%; min-height: 260px; min-width: 0;
   overflow: hidden; border: 1px solid #17212c; border-radius: 6px;
   background: radial-gradient(80% 70% at 50% 22%, #101a26, #070b10 72%);
   cursor: pointer; touch-action: manipulation;
@@ -6073,13 +6092,17 @@ body.sg-xdnmb-imm .admin-content { padding: 10px 12px 64px; }
   0%, 100% { transform: translateY(0); }
   50% { transform: translateY(-3px); }
 }
-.cabin-pet-side { display: flex; flex-direction: column; gap: 10px; }
+.cabin-pet-side {
+  display: flex; flex-direction: column; justify-content: center;
+  gap: 12px; min-height: 0; max-width: 280px;
+}
 .cabin-meter { display: grid; grid-template-columns: 56px 1fr 34px; align-items: center; gap: 7px; font-size: 10px; color: var(--term-dim); }
 .cabin-meter-bar { height: 7px; border-radius: 2px; background: #141c27; border: 1px solid #202c3b; overflow: hidden; }
 .cabin-meter-bar i { display: block; height: 100%; background: linear-gradient(90deg, #2f7d4f, #3fb950); transition: width .4s ease; }
 .cabin-meter-bar.is-pink i { background: linear-gradient(90deg, #8c4568, #ff9ecb); }
 .cabin-meter-value { text-align: right; color: var(--term-faint); font-size: 9px; }
 .cabin-pet-hint { margin: 0; color: var(--term-faint); font-size: 10px; line-height: 1.6; }
+.cabin-pet-memory { margin: 0; color: var(--term-dim); font-size: 9px; line-height: 1.5; }
 .cabin-pet-actions { display: flex; gap: 6px; }
 .cabin-pet-actions button {
   flex: 1; padding: 5px 8px; border: 1px solid var(--term-line); border-radius: 4px;
@@ -6156,6 +6179,7 @@ body.sg-xdnmb-imm .admin-content { padding: 10px 12px 64px; }
 .cabin-term-out p { margin: 0 0 2px; color: var(--term-dim); font-size: 11px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
 .cabin-term-out p.is-error { color: var(--term-orange); }
 .cabin-term-form { display: flex; align-items: center; gap: 5px; font-size: 13px; }
+.cabin-term-prompt.is-vim .cabin-term-path::after { content: ' [vim]'; color: var(--term-orange); }
 .cabin-term-user { color: var(--term-green); }
 .cabin-term-colon { color: var(--term-faint); }
 .cabin-term-path { color: var(--term-blue); }
@@ -6546,9 +6570,9 @@ body.sg-xdnmb-imm .admin-content { padding: 10px 12px 64px; }
   .cabin-runner-stage { height: 250px; }
   .cabin-runner-hud-hint { display: none; }
   .cabin-runner-controls span { display: none; }
-  .cabin-pet-stage { grid-template-columns: minmax(0, 1fr); gap: 10px; justify-items: center; }
-  .cabin-cat3d { height: 240px; }
-  .cabin-pet-side { width: 100%; }
+  .cabin-pet-stage { grid-template-columns: minmax(0, 1fr); gap: 10px; justify-items: center; align-content: start; align-items: start; }
+  .cabin-cat3d { height: 240px; min-height: 0; }
+  .cabin-pet-side { width: 100%; max-width: none; }
   .cabin-readme { display: none; }
   .cabin-pet-layer { bottom: 150px; height: 88px; }
   .cabin-pet-cat pre { font-size: 11px; }
@@ -6771,6 +6795,25 @@ body.sg-xdnmb-imm .admin-content { padding: 10px 12px 64px; }
 }
 .sg-video-tapflash.is-back { left: 12%; }
 .sg-video-tapflash.is-forward { right: 12%; }
+/* 键盘操作反馈：顶部小胶囊，不挡主体画面、不拦截点击，约 1.5 秒后消失 */
+.sg-video-osd {
+  position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 5;
+  max-width: calc(100% - 24px); padding: 5px 11px; border-radius: 999px;
+  background: rgba(0, 0, 0, .58); color: #f2f5f8;
+  font: 600 12px/1.4 var(--font-ui); white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+  pointer-events: none; user-select: none; -webkit-user-select: none;
+  -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .28);
+  animation: sg-video-osd-in .14s ease-out;
+}
+@keyframes sg-video-osd-in {
+  from { opacity: 0; transform: translate(-50%, -5px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sg-video-osd { animation: none; }
+}
 @keyframes sg-video-flash {
   0% { opacity: 0; transform: translateY(-50%) scale(.9); }
   20% { opacity: 1; transform: translateY(-50%) scale(1); }
@@ -6844,6 +6887,8 @@ body.sg-xdnmb-imm .admin-content { padding: 10px 12px 64px; }
   .sg-video-help-panel { padding: 14px; max-height: 94dvh; }
   .sg-video-help-groups { grid-template-columns: 1fr; gap: 13px; }
   .sg-video-keys { min-width: 70px; }
+  /* 窄屏标题会占满整行，反馈胶囊下移一行，避免与标题叠字 */
+  .sg-video-osd { top: 38px; }
 }
 .sg-video-caption {
   position: absolute; z-index: 3; left: 50%; bottom: 20px; transform: translateX(-50%);

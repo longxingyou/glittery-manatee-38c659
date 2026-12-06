@@ -175,6 +175,8 @@ const COMMANDS = [
   'lamp', 'sound', 'zen', 'note', 'pet', 'cat', 'feed',
   'owo', 'qwq', 'debug', 'game', 'nyan', 'matrix', 'sl', 'cowsay',
   'neofetch', 'clear', 'reset', 'whoami', 'sudo', 'exit',
+  'pwd', 'cd', 'echo', 'date', 'uptime', 'uname', 'history',
+  'rm', 'vim', 'vi', 'nvim', 'git', 'man', 'ping', 'curl', 'coffee', 'tea', 'top',
 ] as const
 
 const SPIN_FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
@@ -262,6 +264,52 @@ function formatDate(value: string) {
   return value.slice(0, 10)
 }
 
+// ── 猫的跨访客记忆：只留在当前设备（与小屋“小动作不外传”的设定一致） ──
+const CAT_KEY = 'sg:cabin-cat'
+type CatMemory = { pets: number; visits: number; first: string; seen: string; fed: string }
+
+function localDayKey(date = new Date()): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+
+/** 两个本地日期相差的天数；无法解析时返回 0。 */
+function dayGap(from: string, to: string): number {
+  const parse = (value: string) => {
+    const [year, month, day] = value.split('-').map(Number)
+    if (!year || !month || !day) return null
+    return Date.UTC(year, month - 1, day)
+  }
+  const start = parse(from)
+  const end = parse(to)
+  if (start === null || end === null) return 0
+  return Math.round((end - start) / 86_400_000)
+}
+
+function readCatMemory(): CatMemory {
+  const empty: CatMemory = { pets: 0, visits: 0, first: '', seen: '', fed: '' }
+  try {
+    const parsed = JSON.parse(localStorage.getItem(CAT_KEY) || 'null') as Partial<CatMemory> | null
+    if (!parsed || typeof parsed !== 'object') return empty
+    return {
+      pets: Number.isFinite(parsed.pets) ? Math.max(0, Math.floor(Number(parsed.pets))) : 0,
+      visits: Number.isFinite(parsed.visits) ? Math.max(0, Math.floor(Number(parsed.visits))) : 0,
+      first: typeof parsed.first === 'string' ? parsed.first : '',
+      seen: typeof parsed.seen === 'string' ? parsed.seen : '',
+      fed: typeof parsed.fed === 'string' ? parsed.fed : '',
+    }
+  } catch {
+    return empty
+  }
+}
+
+function writeCatMemory(memory: CatMemory): void {
+  try {
+    localStorage.setItem(CAT_KEY, JSON.stringify(memory))
+  } catch {
+    /* 隐私模式忽略 */
+  }
+}
+
 export function ReadingCabin() {
   const t = useT()
   const [posts, setPosts] = React.useState<PostData[] | null>(null)
@@ -319,6 +367,7 @@ export function ReadingCabin() {
   const [pulse, setPulse] = React.useState(false)
   const [face, setFace] = React.useState<CatMood | null>(null)
   const [debug, setDebug] = React.useState(false)
+  const [vimMode, setVimMode] = React.useState(false)
   const [glitch, setGlitch] = React.useState(false)
   const [nyan, setNyan] = React.useState(false)
   const [nyanFrame, setNyanFrame] = React.useState(0)
@@ -343,6 +392,9 @@ export function ReadingCabin() {
   const [petCount, setPetCount] = React.useState(0)
   const [bubble, setBubble] = React.useState('')
   const [hearts, setHearts] = React.useState<{ id: number; dx: number }[]>([])
+  const [catVisits, setCatVisits] = React.useState(1)
+  const [catFedToday, setCatFedToday] = React.useState(false)
+  const [catReady, setCatReady] = React.useState(false)
 
   const inputRef = React.useRef<HTMLInputElement>(null)
   const noteRef = React.useRef<HTMLTextAreaElement>(null)
@@ -368,6 +420,9 @@ export function ReadingCabin() {
   const pokeAt = React.useRef(0)
   const nyanTimer = React.useRef(0)
   const trainTimer = React.useRef(0)
+  const catMemory = React.useRef<CatMemory>({ pets: 0, visits: 0, first: '', seen: '', fed: '' })
+  const catLoaded = React.useRef(false)
+  const greetRef = React.useRef('')
 
   const load = React.useCallback(async () => {
     setFailed(false)
@@ -406,6 +461,52 @@ export function ReadingCabin() {
     return () => { alive = false }
   }, [])
 
+  // 读取猫的记忆：亲密度、来访次数、投喂日期。首次进入会记下“第一次见面”，
+  // 之后按离开时长决定问候语（隔天 / 一周 / 很久没来）。
+  React.useEffect(() => {
+    if (catLoaded.current) return
+    catLoaded.current = true
+    const today = localDayKey()
+    const stored = readCatMemory()
+    const gap = stored.seen ? dayGap(stored.seen, today) : -1
+    if (!stored.first) greetRef.current = 'cabin.pet.memory.new'
+    else if (gap > 7) greetRef.current = 'cabin.pet.memory.long'
+    else if (gap >= 1) greetRef.current = 'cabin.pet.memory.back'
+    else if (stored.fed && dayGap(stored.fed, today) >= 2) greetRef.current = 'cabin.pet.memory.hungry'
+    const next: CatMemory = {
+      pets: stored.pets,
+      visits: stored.visits + 1,
+      first: stored.first || today,
+      seen: today,
+      fed: stored.fed,
+    }
+    catMemory.current = next
+    writeCatMemory(next)
+    setPetCount(next.pets)
+    setCatVisits(next.visits)
+    setCatFedToday(stored.fed === today)
+    setCatReady(true)
+  }, [])
+
+  // 抚摸次数变化时落盘，刷新后心情与呼噜值不会归零。
+  React.useEffect(() => {
+    if (!catReady) return
+    const memory = catMemory.current
+    if (memory.pets === petCount) return
+    memory.pets = petCount
+    writeCatMemory(memory)
+  }, [catReady, petCount])
+
+  // 离开页面时更新“最后来访”，下次回来据此决定问候。
+  React.useEffect(() => {
+    if (!catReady) return
+    return () => {
+      const memory = catMemory.current
+      memory.seen = localDayKey()
+      writeCatMemory(memory)
+    }
+  }, [catReady])
+
   React.useEffect(() => {
     const tick = () => {
       const now = new Date()
@@ -439,6 +540,16 @@ export function ReadingCabin() {
     const id = window.setTimeout(() => focusPromptIfDesktop(), 80)
     return () => window.clearTimeout(id)
   }, [bootDone])
+
+  // 回访问候：等启动动画结束后再说，避免被 BOOT_LINES 盖掉。
+  React.useEffect(() => {
+    if (!bootDone || !greetRef.current) return
+    const key = greetRef.current
+    greetRef.current = ''
+    setBubble(t(key))
+    if (bubbleTimer.current) window.clearTimeout(bubbleTimer.current)
+    bubbleTimer.current = window.setTimeout(() => setBubble(''), 5200)
+  }, [bootDone, t])
 
   React.useEffect(() => {
     if (tab !== 'note') return
@@ -538,6 +649,10 @@ export function ReadingCabin() {
     const arrive = window.setTimeout(() => {
       setCatMood('purr')
       setPetCount((value) => value + 1)
+      const memory = catMemory.current
+      memory.fed = localDayKey()
+      writeCatMemory(memory)
+      setCatFedToday(true)
       setBubble(t('cabin.pet.nom'))
     }, 2300)
     const settle = window.setTimeout(() => {
@@ -578,6 +693,7 @@ export function ReadingCabin() {
         // 焦点在输入框时把 Esc 留给输入框自己处理（清空内容）。
         const target = event.target
         if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return
+        if (vimMode) { setVimMode(false); return }
         if (libraryVideo) { setLibraryVideo(null); return }
         if (libReader) { setLibReader(null); return }
         if (zen) { setZen(false); return }
@@ -599,7 +715,7 @@ export function ReadingCabin() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [libraryVideo, libReader, zen])
+  }, [libraryVideo, libReader, zen, vimMode])
 
   React.useEffect(() => () => {
     if (saveTimer.current) window.clearTimeout(saveTimer.current)
@@ -1141,6 +1257,18 @@ export function ReadingCabin() {
     const arg = parts.slice(1).join(' ').toLowerCase()
     const say = (...lines: string[]) => setOut(lines.slice(0, 16))
 
+    // vim 彩蛋：进入后只能用 :q! / :wq / :q 或 Esc 离开，其他输入都是经典的 E37。
+    if (vimMode) {
+      if (line === ':q!' || line === ':wq' || line === ':q') {
+        setVimMode(false)
+        say('~ back to the cabin.')
+      } else {
+        say('E37: No write since last change (add ! to override)')
+      }
+      focusPromptIfDesktop()
+      return
+    }
+
     switch (cmd) {
       case 'help':
         say(
@@ -1153,10 +1281,9 @@ export function ReadingCabin() {
           '  game ............... loaf run mini-game',
           '  feed ............... drop a fish for miso',
           '  note [text] ........ scratchpad / append',
-          '  weather | time ..... cycle ambience',
-          '  lamp | sound ...... toggle the room',
-          '  nyan | matrix ...... rainbow cat / digital rain',
-          '  sl | cowsay ........ linux classics',
+          '  weather|time|lamp|sound  toggle ambience',
+          '  nyan|matrix|sl|cowsay .... linux classics',
+          '  vim|git|rm|man|ping  classic traps',
           '  library ............ open the OSCA shelf',
           '  neofetch ........... system info',
           '  ⌘K ................. command palette',
@@ -1326,6 +1453,105 @@ export function ReadingCabin() {
           `             mood    ${purring ? 'purring' : catMood}`,
         )
         break
+      case 'pwd':
+        say('/home/visitor/cabin')
+        break
+      case 'cd':
+        say(arg && arg !== '~' && arg !== '/home/visitor/cabin'
+          ? `cd: no such file or directory: ${parts.slice(1).join(' ')}`
+          : 'you are already home.')
+        break
+      case 'echo':
+        say(parts.slice(1).join(' '))
+        break
+      case 'date':
+        say(new Date().toString())
+        break
+      case 'uptime': {
+        const first = catMemory.current.first
+        const days = first ? Math.max(1, dayGap(first, localDayKey()) + 1) : 1
+        say(`up ${days} days, 1 cat, load average: 0.00, 0.01, 0.42`)
+        break
+      }
+      case 'uname':
+        say(`MisoOS cabin 1.1 miso-sh ${arg.includes('-a') ? 'x86_64 PawPC' : 'x86_64'}`)
+        break
+      case 'history':
+        say(...(history.length > 0
+          ? history.slice(-12).map((item, index) => `  ${String(index + 1).padStart(2, '0')}  ${item}`)
+          : ['no history yet.']))
+        break
+      case 'rm':
+        if (arg.includes('/') || /(^|\s)-[rf]{1,2}(\s|$)/.test(arg)) {
+          say('rm: refusing to remove that.', 'the cabin is read-only, and miso is watching.')
+        } else {
+          say(`rm: ${parts.slice(1).join(' ') || 'nothing'}: permission denied. this is a museum.`)
+        }
+        break
+      case 'vim':
+      case 'vi':
+      case 'nvim':
+        setVimMode(true)
+        say('~ entered vim. good luck leaving.', '  :q!  or  Esc')
+        break
+      case 'git': {
+        const sub = parts[1] ?? 'status'
+        if (sub === 'status') {
+          say('On branch main', 'nothing to commit, working tree clean (miso is napping).')
+        } else if (sub === 'log') {
+          say('* 9f2c1a7 feat(cabin): wake the cat', '* 3b8d0e1 fix(loaf): stop eating the keyboard', '* 42a0c0d docs: add more fish')
+        } else if (sub === 'commit') {
+          say('[main 7c1a9e2] your feelings', ' 1 file changed: your heart. 1 insertion(+), 0 deletions(-)')
+        } else if (sub === 'push') {
+          say('Everything up-to-date. the cat refuses to be pushed.')
+        } else if (sub === 'pull') {
+          say('Already up to date. the fish is still on the floor.')
+        } else {
+          say(`git: '${sub}' is not a git command. see 'git --help'.`)
+        }
+        break
+      }
+      case 'man': {
+        const page = parts[1]
+        if (!page) {
+          say('What manual page do you want?')
+        } else if (page === 'miso' || page === 'cat') {
+          say(
+            'MISO(1)                 Cabin Manual                MISO(1)',
+            '',
+            'NAME',
+            '       miso - a cat loaf with admin privileges',
+            '',
+            'OPTIONS',
+            '       pet      receive purrs',
+            '       feed     deploy exactly one fish',
+            '       sleep    do not disturb',
+          )
+        } else {
+          say(`No manual entry for ${page}`)
+        }
+        break
+      }
+      case 'ping':
+        say(
+          `PING ${parts.slice(1).join(' ') || 'miso'} (127.0.0.1): 56 data bytes`,
+          '64 bytes from miso: icmp_seq=0 ttl=64 time=0.42 ms',
+          '64 bytes from miso: icmp_seq=1 ttl=64 time=0.37 ms',
+          '1 cat transmitted, 1 purred, 0.0% packet loss',
+        )
+        break
+      case 'curl':
+        say(`curl: (6) Could not resolve host: ${parts.slice(1).join(' ') || 'internet'}`, 'the cabin has no windows.')
+        break
+      case 'coffee':
+        say("HTTP 418 I'm a teapot. try 'tea'.")
+        break
+      case 'tea':
+        say('brewing… ☕', 'miso approves.')
+        break
+      case 'top':
+        say('PID   USER      %CPU  COMMAND', '1     visitor   12.0  reading', '42    miso      99.0  sleeping')
+        break
       case 'clear':
         setOut([])
         break
@@ -1337,9 +1563,17 @@ export function ReadingCabin() {
       case 'whoami':
         say('visitor@admin-preview — keeper of the cabin.')
         break
-      case 'sudo':
-        say('visitor is not in the sudoers file.', 'this incident has been reported to miso.')
+      case 'sudo': {
+        const rest = parts.slice(1).join(' ').toLowerCase()
+        if (rest === 'make me a sandwich') {
+          say('okay.')
+        } else if (rest.includes('rm -rf')) {
+          say('your wish is my command.', '...just kidding. the cat needs this room.')
+        } else {
+          say('visitor is not in the sudoers file.', 'this incident has been reported to miso.')
+        }
         break
+      }
       case 'exit':
         say('nice try. the cat is staying.')
         break
@@ -1379,7 +1613,7 @@ export function ReadingCabin() {
       setStickyMod('none')
       if (consumed) return
     }
-    if (event.key === 'Escape') { setInput(''); return }
+    if (event.key === 'Escape') { setInput(''); setVimMode(false); return }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'u') {
       event.preventDefault()
       setInput('')
@@ -1410,6 +1644,7 @@ export function ReadingCabin() {
           : ''
   const purrLevel = Math.min(100, 18 + petCount * 11)
   const moodLevel = Math.min(100, 52 + petCount * 6)
+  const catLevel = 1 + Math.floor(petCount / 8)
   const noteLines = Math.max(note.split('\n').length, 12)
   const ghost = input && !input.includes(' ')
     ? COMMANDS.find((command) => command.startsWith(input.trim()) && command !== input.trim())
@@ -1433,6 +1668,11 @@ export function ReadingCabin() {
     { group: 'fun', label: 'matrix', hint: 'digital rain', run: () => runCommand('matrix') },
     { group: 'fun', label: 'sl', hint: 'a train passes', run: () => runCommand('sl') },
     { group: 'fun', label: 'cowsay', hint: 'wisdom from a cow', run: () => runCommand('cowsay') },
+    { group: 'fun', label: 'vim', hint: 'do not enter', run: () => runCommand('vim') },
+    { group: 'fun', label: 'git status', hint: 'clean tree', run: () => runCommand('git status') },
+    { group: 'fun', label: 'rm -rf /', hint: 'please do not', run: () => runCommand('rm -rf /') },
+    { group: 'fun', label: 'man miso', hint: 'cat manual', run: () => runCommand('man miso') },
+    { group: 'fun', label: 'ping miso', hint: '0% loss', run: () => runCommand('ping miso') },
     { group: 'action', label: 'note', hint: 'scratchpad', run: () => runCommand('note') },
     { group: 'action', label: 'neofetch', hint: 'system info', run: () => runCommand('neofetch') },
     { group: 'action', label: 'weather', hint: 'cycle', run: () => runCommand('weather') },
@@ -2184,6 +2424,10 @@ export function ReadingCabin() {
                         <span className="cabin-meter-value">{purrLevel}%</span>
                       </div>
                       <p className="cabin-pet-hint">{t('cabin.tui.pet.hint')}</p>
+                      <p className="cabin-pet-memory">
+                        {t('cabin.pet.memory.visits', { n: catVisits })} · {t('cabin.pet.memory.level', { n: catLevel })}
+                        {catFedToday ? ` · ${t('cabin.pet.memory.fed')}` : ''}
+                      </p>
                       <div className="cabin-pet-actions">
                         <button type="button" onClick={petCat}>{t('cabin.cat')}</button>
                         <button type="button" onClick={() => setCatMood(catMood === 'sleep' ? 'idle' : 'sleep')}>
@@ -2278,7 +2522,7 @@ export function ReadingCabin() {
           <button type="button" className="cabin-status-btn" onClick={cyclePhase} aria-label={t('cabin.phase.next')}>{clock}</button>
         </div>
 
-        <div className="cabin-term-prompt">
+        <div className={`cabin-term-prompt${vimMode ? ' is-vim' : ''}`}>
           {out.length > 0 && (
             <div className="cabin-term-out" aria-live="polite">
               {out.map((line, index) => (
@@ -2302,7 +2546,7 @@ export function ReadingCabin() {
               value={input}
               onChange={(event) => setInput(event.target.value)}
               onKeyDown={onPromptKeyDown}
-              placeholder={t('cabin.tui.prompt')}
+              placeholder={vimMode ? '-- INSERT --  :q!  or  Esc' : t('cabin.tui.prompt')}
               aria-label={t('cabin.tui.prompt')}
               autoComplete="off"
               autoCapitalize="off"

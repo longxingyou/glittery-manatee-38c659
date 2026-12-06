@@ -6761,6 +6761,53 @@ body.sg-xdnmb-imm .admin-content { padding: 10px 12px 64px; }
   color: #fff; border-radius: 5px; padding: 4px 8px; font-size: 12px; cursor: pointer;
 }
 .sg-video-slow button:hover { background: rgba(255, 255, 255, .22); }
+/* 快捷键帮助：整块覆盖播放器，点击遮罩关闭 */
+.sg-video-help {
+  position: absolute; inset: 0; z-index: 9;
+  display: flex; align-items: center; justify-content: center;
+  padding: 18px; background: rgba(0, 0, 0, .72);
+  -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px);
+  color: #e8ecf1;
+}
+.sg-video-help-panel {
+  width: min(780px, 100%); max-height: 100%; overflow: auto;
+  padding: 18px 20px 20px; border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, .14);
+  background: rgba(16, 18, 21, .97);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, .5);
+}
+.sg-video-help-panel header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.sg-video-help-panel header strong { font-size: 15px; letter-spacing: .01em; }
+.sg-video-help-panel header p { margin: 5px 0 0; font-size: 12px; line-height: 1.5; color: rgba(255, 255, 255, .6); }
+.sg-video-help-close {
+  flex: none; display: grid; place-items: center; padding: 4px; border: 0; border-radius: 5px;
+  background: transparent; color: #fff; opacity: .7; cursor: pointer;
+}
+.sg-video-help-close:hover { opacity: 1; background: rgba(255, 255, 255, .1); }
+.sg-video-help-groups {
+  margin-top: 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px 26px;
+}
+.sg-video-help-groups h3 {
+  margin: 0 0 7px; font-size: 10px; letter-spacing: .12em; text-transform: uppercase;
+  color: var(--accent); font-weight: 600;
+}
+.sg-video-help-groups ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
+.sg-video-help-groups li {
+  display: flex; align-items: baseline; gap: 10px;
+  font-size: 12px; line-height: 1.45; color: rgba(255, 255, 255, .78);
+}
+.sg-video-keys { flex: none; display: inline-flex; gap: 3px; min-width: 78px; }
+.sg-video-help kbd {
+  color: #dfe6ee; border-color: rgba(255, 255, 255, .22);
+  background: rgba(255, 255, 255, .08); font-size: 10px;
+}
+@media (max-width: 640px) {
+  /* 手机竖屏播放器只有 ~220px 高，帮助面板改用视口定位，避免挤在视频里来回滚 */
+  .sg-video-help { position: fixed; inset: 0; z-index: 220; align-items: flex-start; padding: 10px; }
+  .sg-video-help-panel { padding: 14px; max-height: 94dvh; }
+  .sg-video-help-groups { grid-template-columns: 1fr; gap: 13px; }
+  .sg-video-keys { min-width: 70px; }
+}
 .sg-video-caption {
   position: absolute; z-index: 3; left: 50%; bottom: 20px; transform: translateX(-50%);
   width: max-content; max-width: min(94%, 960px); padding: 0 10px;

@@ -265,6 +265,7 @@ export function LibraryVideoPlayer({
   const [nextCountdown, setNextCountdown] = React.useState<number | null>(null)
   const [theater, setTheater] = React.useState(false)
   const [poster, setPoster] = React.useState<string | null>(null)
+  const [helpOpen, setHelpOpen] = React.useState(false)
   const [slowLoad, setSlowLoad] = React.useState(false)
   const [announcement, setAnnouncement] = React.useState('')
   const [tapFlash, setTapFlash] = React.useState<{ side: 'back' | 'forward'; id: number } | null>(null)
@@ -1321,6 +1322,10 @@ export function LibraryVideoPlayer({
       // 不要冒泡到资料库弹层：第一次 Esc 只关设置菜单 / 退出播放器，
       // 避免菜单和整个视频弹窗被同一次按键一起关掉
       event.stopPropagation()
+      if (helpOpen) {
+        setHelpOpen(false)
+        return
+      }
       if (menuOpen) {
         setMenuOpen(false)
         return
@@ -1332,6 +1337,14 @@ export function LibraryVideoPlayer({
       void close()
       return
     }
+    // 「?」随时呼出快捷键表（先于焦点判断，聚焦在按钮上也能用）
+    if (event.key === '?' || (event.key === '/' && event.shiftKey)) {
+      event.preventDefault()
+      setMenuOpen(false)
+      setHelpOpen((value) => !value)
+      return
+    }
+    if (helpOpen) return
     // 焦点在按钮/输入框/进度条上时交给控件自身处理，避免快捷键触发两次
     if ((event.target as HTMLElement).closest('button,input,select,a,[role="slider"]')) return
     const key = event.key
@@ -1376,6 +1389,8 @@ export function LibraryVideoPlayer({
     else if (lower === 'c') { event.preventDefault(); toggleCc() }
     else if (lower === 'm') { event.preventDefault(); toggleMute() }
     else if (lower === 'f') { event.preventDefault(); void toggleFullscreen() }
+    else if (lower === 't') { event.preventDefault(); toggleTheater() }
+    else if (lower === 'p' && pipSupported) { event.preventDefault(); void togglePip() }
   }
 
   // 媒体键回调统一经 ref 取最新实现（effect 只挂一次）
@@ -1386,6 +1401,45 @@ export function LibraryVideoPlayer({
   const bufferedPercent = duration > 0 ? Math.min(100, Math.max(0, (buffered / duration) * 100)) : 0
   const hoverPercent = duration > 0 && hoverTime != null ? (hoverTime / duration) * 100 : 0
   const VolumeIcon = muted || volume === 0 ? VolumeX : volume < 0.5 ? Volume1 : Volume2
+
+  // 快捷键表：与 onKeyDown 的实际行为一一对应，避免「说明写了但没实现」
+  const helpGroups: Array<{ title: string; rows: Array<{ keys: string[]; label: string }> }> = [
+    {
+      title: t('video.help.group.play'),
+      rows: [
+        { keys: ['Space', 'K'], label: t('video.help.play') },
+        { keys: ['J', 'L'], label: t('video.help.skip10') },
+        { keys: ['←', '→'], label: t('video.help.skip5') },
+        { keys: ['0–9'], label: t('video.help.percent') },
+        { keys: ['Home', 'End'], label: t('video.help.homeend') },
+        { keys: [',', '.'], label: t('video.help.frame') },
+      ],
+    },
+    {
+      title: t('video.help.group.sound'),
+      rows: [
+        { keys: ['↑', '↓'], label: t('video.help.vol') },
+        { keys: ['M'], label: t('video.help.mute') },
+      ],
+    },
+    {
+      title: t('video.help.group.view'),
+      rows: [
+        { keys: ['C'], label: t('video.help.cc') },
+        { keys: ['<', '>'], label: t('video.help.rate') },
+        { keys: ['F'], label: t('video.help.fullscreen') },
+        { keys: ['T'], label: t('video.help.theater') },
+        ...(pipSupported ? [{ keys: ['P'], label: t('video.help.pip') }] : []),
+      ],
+    },
+    {
+      title: t('video.help.group.misc'),
+      rows: [
+        { keys: ['?'], label: t('video.help.help') },
+        { keys: ['Esc'], label: t('video.help.esc') },
+      ],
+    },
+  ]
 
   return (
     <div
@@ -1707,6 +1761,14 @@ export function LibraryVideoPlayer({
                         {autoNext && <Check size={13} />}
                       </button>
                     )}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => { setMenuOpen(false); setHelpOpen(true) }}
+                    >
+                      <span>{t('video.shortcuts')}</span>
+                      <kbd>?</kbd>
+                    </button>
                     {Boolean(vtt) && (
                       <>
                         <span className="sg-video-menu-title">{t('video.captionSize')}</span>
@@ -1805,6 +1867,50 @@ export function LibraryVideoPlayer({
           </div>
         </div>
       </div>
+
+      {helpOpen && (
+        <div
+          className="sg-video-help"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t('video.help.title')}
+          onClick={(event) => { event.stopPropagation(); setHelpOpen(false) }}
+        >
+          <div className="sg-video-help-panel" onClick={(event) => event.stopPropagation()}>
+            <header>
+              <div>
+                <strong>{t('video.help.title')}</strong>
+                <p>{t('video.help.subtitle')}</p>
+              </div>
+              <button
+                type="button"
+                className="sg-video-help-close"
+                onClick={() => setHelpOpen(false)}
+                aria-label={t('common.close')}
+              >
+                <X size={16} />
+              </button>
+            </header>
+            <div className="sg-video-help-groups">
+              {helpGroups.map((group) => (
+                <section key={group.title}>
+                  <h3>{group.title}</h3>
+                  <ul>
+                    {group.rows.map((row) => (
+                      <li key={row.label}>
+                        <span className="sg-video-keys">
+                          {row.keys.map((key) => <kbd key={key}>{key}</kbd>)}
+                        </span>
+                        <span>{row.label}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

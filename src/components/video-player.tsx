@@ -33,8 +33,7 @@ const SKIP_SECONDS = 10
 const CC_SIZES = ['sm', 'md', 'lg'] as const
 const CC_BGS = ['none', 'box'] as const
 const CC_COLORS = ['white', 'yellow', 'cyan'] as const
-const DOUBLE_TAP_MS = 320
-const TAP_DELAY = 280
+const DOUBLE_TAP_MS = 350
 const LONG_PRESS_MS = 420
 
 type CaptionSize = (typeof CC_SIZES)[number]
@@ -248,6 +247,7 @@ export function LibraryVideoPlayer({
   const [ccBg, setCcBg] = React.useState<CaptionBg>('none')
   const [ccColor, setCcColor] = React.useState<CaptionColor>('white')
   const [boostActive, setBoostActive] = React.useState(false)
+  const [slowLoad, setSlowLoad] = React.useState(false)
   const [announcement, setAnnouncement] = React.useState('')
   const [tapFlash, setTapFlash] = React.useState<{ side: 'back' | 'forward'; id: number } | null>(null)
 
@@ -374,6 +374,13 @@ export function LibraryVideoPlayer({
     const timer = window.setTimeout(() => setTapFlash(null), 700)
     return () => window.clearTimeout(timer)
   }, [tapFlash])
+
+  // 元数据迟迟不来时给出「仍在加载 / 重试」，避免一直转圈没有出口
+  React.useEffect(() => {
+    if (videoReady) { setSlowLoad(false); return }
+    const timer = window.setTimeout(() => setSlowLoad(true), 8000)
+    return () => window.clearTimeout(timer)
+  }, [src, videoReady])
 
   React.useEffect(() => () => {
     if (tapTimerRef.current) window.clearTimeout(tapTimerRef.current)
@@ -620,6 +627,7 @@ export function LibraryVideoPlayer({
     setHoverTime(null)
     setMenuOpen(false)
     setResumeFrom(null)
+    setSlowLoad(false)
     retryCount.current = 0
     stallCount.current = 0
     startedRef.current = false
@@ -635,7 +643,9 @@ export function LibraryVideoPlayer({
     }
   }, [src])
 
-  // 手机网络 / OSCA 网关偶发卡住：12 秒拿不到元数据就重载视频，避免一直黑屏
+  // 手机网络 / OSCA 网关偶发卡住：长时间拿不到元数据才重载一次。
+  // 大盘 MP4（几百 MB）在慢网下取 moov 可能要十几秒，12 秒就重载反而会
+  // 反复打断下载、看起来永远在加载，所以放宽到 20 秒且只自动重载一次。
   React.useEffect(() => {
     const arm = () => {
       if (stallTimer.current) window.clearTimeout(stallTimer.current)
@@ -644,16 +654,16 @@ export function LibraryVideoPlayer({
         if (!video || video.readyState >= 1) return
         // 用户还没点播放时不判定失败（部分浏览器会延迟预加载）
         if (!startedRef.current) { arm(); return }
-        if (stallCount.current >= 2) {
+        if (stallCount.current >= 1) {
           setBuffering(false)
-          setFailed(true)
+          setSlowLoad(true)
           return
         }
         stallCount.current += 1
         setBuffering(true)
         video.load()
         arm()
-      }, 12000)
+      }, 20000)
     }
     arm()
     return () => {
@@ -779,6 +789,7 @@ export function LibraryVideoPlayer({
     if (!video) return
     retryCount.current = 0
     setFailed(false)
+    setSlowLoad(false)
     setBuffering(true)
     video.load()
     revealChrome()
@@ -993,7 +1004,7 @@ export function LibraryVideoPlayer({
     const video = videoRef.current
     // 只在播放中加速；暂停时长按仍按普通点击处理
     if (!video || video.paused) return
-    lastTapRef.current = { t: 0, x: 0 }
+    // 注意：这里不能重置 lastTapRef，否则第二击的 pointerdown 会清掉双击判定
     clearLongPress()
     longPressTimerRef.current = window.setTimeout(() => {
       longPressTimerRef.current = 0
@@ -1001,6 +1012,7 @@ export function LibraryVideoPlayer({
       if (!current || current.paused) return
       longPressActiveRef.current = true
       suppressTapRef.current = true
+      lastTapRef.current = { t: 0, x: 0 }
       rateBeforeBoostRef.current = current.playbackRate
       current.playbackRate = 2
       setBoostActive(true)
@@ -1042,13 +1054,17 @@ export function LibraryVideoPlayer({
     const last = lastTapRef.current
     const rect = shellRef.current?.getBoundingClientRect()
     const fraction = rect && rect.width > 0 ? (event.clientX - rect.left) / rect.width : 0.5
-    // 300ms 内、位置接近 → 判定为双击
+    // 300ms 内、位置接近 → 双击：
+    // 左 40% 后退 10 秒，右 40% 前进 10 秒，中间播放/暂停。
+    // 单击只控制控制条显隐，绝不改播放状态 —— 这样单击/双击/长按三种响应面互不抢占。
     if (now - last.t < DOUBLE_TAP_MS && Math.abs(event.clientX - last.x) < 70) {
       lastTapRef.current = { t: 0, x: 0 }
       if (tapTimerRef.current) {
         window.clearTimeout(tapTimerRef.current)
         tapTimerRef.current = 0
       }
+      setChromeVisible(true)
+      clearHideTimer()
       if (fraction < 0.4) {
         skip(-SKIP_SECONDS)
         flashTap('back')
@@ -1058,16 +1074,22 @@ export function LibraryVideoPlayer({
       } else {
         togglePlay()
       }
+      revealChrome()
       return
     }
     lastTapRef.current = { t: now, x: event.clientX }
-    // 延迟单击，给双击留出判定窗口；否则每次快进都会先暂停
+    // 控制条已隐藏：第一击立刻唤出
+    if (!chromeVisibleRef.current) {
+      revealChrome()
+      return
+    }
+    // 控制条可见：等过双击窗口再收起，避免双击的第二击把控制条一起收掉
+    clearHideTimer()
     if (tapTimerRef.current) window.clearTimeout(tapTimerRef.current)
     tapTimerRef.current = window.setTimeout(() => {
       tapTimerRef.current = 0
-      if (!chromeVisibleRef.current && !videoRef.current?.paused) { revealChrome(); return }
-      togglePlay()
-    }, TAP_DELAY)
+      if (videoRef.current && !videoRef.current.paused) setChromeVisible(false)
+    }, DOUBLE_TAP_MS)
   }
 
   // 续播提示里的「从头播放」
@@ -1233,6 +1255,8 @@ export function LibraryVideoPlayer({
         className={`sg-video-stage${chromeVisible ? '' : ' is-idle'}${dragTime != null ? ' is-dragging' : ''}`}
         style={aspect ? ({ aspectRatio: String(aspect), '--sg-ratio': String(aspect) } as React.CSSProperties) : undefined}
         onPointerMove={() => { if (menuOpen) return; revealChrome() }}
+        // 鼠标移入立即唤出控制条：避免自动隐藏后要先点一下才看到按钮
+        onPointerEnter={(event) => { if (event.pointerType === 'mouse') revealChrome() }}
       >
         <video
           ref={videoRef}
@@ -1278,7 +1302,7 @@ export function LibraryVideoPlayer({
           onPointerCancel={handleTapPointerUp}
           // 触屏长按会弹系统菜单，必须拦掉，否则 2 倍速手势会被打断
           onContextMenu={(event) => { if (useCanvas) event.preventDefault() }}
-          aria-label={playing ? t('video.pause') : t('video.play')}
+          aria-label={useCanvas ? t('video.controls') : (playing ? t('video.pause') : t('video.play'))}
         />
 
         {/* 手机长按 2 倍速的提示 */}
@@ -1311,6 +1335,13 @@ export function LibraryVideoPlayer({
         )}
 
         {buffering && <Loader2 className="sg-video-spinner spin" size={36} aria-label={t('video.loading')} />}
+
+        {slowLoad && !videoReady && !failed && (
+          <div className="sg-video-slow" role="status">
+            <span>{t('video.slow')}</span>
+            <button type="button" onClick={retryPlayback}>{t('video.retry')}</button>
+          </div>
+        )}
 
         {!playing && (
           <button type="button" className="sg-video-bigplay" onClick={togglePlay} aria-label={t('video.play')}>

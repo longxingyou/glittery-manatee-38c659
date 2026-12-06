@@ -1317,81 +1317,101 @@ export function LibraryVideoPlayer({
     onClose()
   }
 
-  const onKeyDown = (event: React.KeyboardEvent) => {
+  // 键盘监听挂在 document 上：资料库弹层打开时焦点常停在关闭按钮上，
+  // 只监听播放器自身会导致 ? / 空格等快捷键时灵时不灵（全屏后焦点进入播放器才恢复）。
+  const onKeyDown = (event: KeyboardEvent) => {
+    const target = event.target as HTMLElement | null
+    if (target?.closest('input,textarea,select,[contenteditable="true"]')) return
+
     if (event.key === 'Escape') {
-      // 不要冒泡到资料库弹层：第一次 Esc 只关设置菜单 / 退出播放器，
-      // 避免菜单和整个视频弹窗被同一次按键一起关掉
+      // 捕获阶段拦下，避免资料库弹层把同一次 Esc 也当成关闭指令
       event.stopPropagation()
-      if (helpOpen) {
-        setHelpOpen(false)
-        return
-      }
-      if (menuOpen) {
-        setMenuOpen(false)
-        return
-      }
-      if (theater) {
-        setTheater(false)
-        return
-      }
+      if (helpOpen) { setHelpOpen(false); return }
+      if (menuOpen) { setMenuOpen(false); return }
+      if (theater) { setTheater(false); return }
       void close()
       return
     }
-    // 「?」随时呼出快捷键表（先于焦点判断，聚焦在按钮上也能用）
     if (event.key === '?' || (event.key === '/' && event.shiftKey)) {
       event.preventDefault()
+      event.stopPropagation()
       setMenuOpen(false)
       setHelpOpen((value) => !value)
       return
     }
-    if (helpOpen) return
-    // 焦点在按钮/输入框/进度条上时交给控件自身处理，避免快捷键触发两次
-    if ((event.target as HTMLElement).closest('button,input,select,a,[role="slider"]')) return
+    // 不抢浏览器自己的快捷键：Ctrl/⌘+F 查找、Ctrl+T 新标签、Ctrl+M 等
+    if (event.ctrlKey || event.metaKey || event.altKey) return
+    if (helpOpen || menuOpen) return
+
     const key = event.key
     const lower = key.toLowerCase()
     const video = videoRef.current
+    // 按钮上的空格/回车交给按钮本身；进度条上的方向键交给 slider，
+    // 其余按键无论焦点在哪都按播放器快捷键处理。
+    if ((key === ' ' || key === 'Enter') && target?.closest('button,a')) return
+    if (target?.closest('[role="slider"]') && (key.startsWith('Arrow') || key === 'Home' || key === 'End')) return
+
+    const consume = () => { event.preventDefault(); event.stopPropagation() }
+
     // 数字 0–9 跳到对应百分比（与 YouTube 一致）
     if (/^[0-9]$/.test(key)) {
-      event.preventDefault()
+      consume()
       seek((Number(key) / 10) * (video?.duration ?? 0))
       return
     }
     switch (key) {
       case ' ':
       case 'Enter':
-        event.preventDefault(); togglePlay(); return
+        consume(); togglePlay(); return
       case 'ArrowLeft':
-        event.preventDefault(); skip(-5); return
+        consume(); skip(-5); return
       case 'ArrowRight':
-        event.preventDefault(); skip(5); return
+        consume(); skip(5); return
       case 'ArrowUp':
-        event.preventDefault(); nudgeVolume(0.05); return
+        consume(); nudgeVolume(0.05); return
       case 'ArrowDown':
-        event.preventDefault(); nudgeVolume(-0.05); return
+        consume(); nudgeVolume(-0.05); return
       case 'Home':
-        event.preventDefault(); seek(0); return
+        consume(); seek(0); return
       case 'End':
-        event.preventDefault(); seek(video?.duration ?? 0); return
+        consume(); seek(video?.duration ?? 0); return
       case ',':
-        event.preventDefault(); stepFrame(-1); return
+        consume(); stepFrame(-1); return
       case '.':
-        event.preventDefault(); stepFrame(1); return
+        consume(); stepFrame(1); return
       case '<':
-        event.preventDefault(); stepRate(-1); return
+        consume(); stepRate(-1); return
       case '>':
-        event.preventDefault(); stepRate(1); return
+        consume(); stepRate(1); return
       default:
         break
     }
-    if (lower === 'k') { event.preventDefault(); togglePlay() }
-    else if (lower === 'j') { event.preventDefault(); skip(-SKIP_SECONDS) }
-    else if (lower === 'l') { event.preventDefault(); skip(SKIP_SECONDS) }
-    else if (lower === 'c') { event.preventDefault(); toggleCc() }
-    else if (lower === 'm') { event.preventDefault(); toggleMute() }
-    else if (lower === 'f') { event.preventDefault(); void toggleFullscreen() }
-    else if (lower === 't') { event.preventDefault(); toggleTheater() }
-    else if (lower === 'p' && pipSupported) { event.preventDefault(); void togglePip() }
+    if (lower === 'k') { consume(); togglePlay() }
+    else if (lower === 'j') { consume(); skip(-SKIP_SECONDS) }
+    else if (lower === 'l') { consume(); skip(SKIP_SECONDS) }
+    else if (lower === 'c') { consume(); toggleCc() }
+    else if (lower === 'm') { consume(); toggleMute() }
+    else if (lower === 'f') { consume(); void toggleFullscreen() }
+    else if (lower === 't') { consume(); toggleTheater() }
+    else if (lower === 'p' && pipSupported) { consume(); void togglePip() }
   }
+
+  const keyHandlerRef = React.useRef(onKeyDown)
+  keyHandlerRef.current = onKeyDown
+  React.useEffect(() => {
+    const handler = (event: KeyboardEvent) => keyHandlerRef.current(event)
+    document.addEventListener('keydown', handler, true)
+    return () => document.removeEventListener('keydown', handler, true)
+  }, [])
+
+  // 资料库弹层默认把焦点放在关闭按钮上；延后一拍交给播放器，
+  // 这样打开视频后不点鼠标也能直接按空格 / ?。
+  React.useEffect(() => {
+    const timer = window.setTimeout(() => {
+      shellRef.current?.focus({ preventScroll: true })
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [])
 
   // 媒体键回调统一经 ref 取最新实现（effect 只挂一次）
   seekApiRef.current = { to: seek, by: skip }
@@ -1451,7 +1471,12 @@ export function LibraryVideoPlayer({
       tabIndex={0}
       role="group"
       aria-label={title}
-      onKeyDown={onKeyDown}
+      onPointerUp={(event) => {
+        // 鼠标点过按钮后释放焦点，避免之后按空格又去激活刚才那个按钮
+        if (event.pointerType !== 'mouse') return
+        const button = (event.target as Element).closest('button')
+        button?.blur()
+      }}
     >
       {/* 屏幕阅读器状态播报：播放/暂停、字幕、全屏、倍速、跳转落点 */}
       <p className="sr-only" role="status" aria-live="polite">{announcement}</p>

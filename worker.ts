@@ -10,8 +10,15 @@ import startHandler from '@tanstack/react-start/server-entry'
 // 只被 Worker 入口引用，因此不会进入客户端构建（客户端走 markdown-math.ts 动态加载）。
 import './src/lib/markdown-math.server'
 import { setWorkerCtx, setWorkerEnv, setWorkerRequest, getEnv, type ServerEnv } from './src/lib/server-env'
+
+// 小游戏「什么打败什么」的 Durable Objects：必须从 Worker 入口导出，
+// Cloudflare 才能按 wrangler.jsonc 的 migrations 创建 SQLite 类。
+export { BeatsCacheDO } from './worker/beats-cache-do'
+export { BeatsBoardDO } from './worker/beats-board-do'
+export { BeatsRoomDO } from './worker/beats-room-do'
 import { localeFromHostname } from './src/lib/locale'
 import { TtlCache, safeKvGet, safeKvPut, edgeCacheGet, edgeCacheSet } from './src/lib/cache'
+import { normalizeRoomCode, roomStub } from './src/lib/beats-do'
 
 // Assets 绑定（Cloudflare Workers 静态资源服务接口）
 interface AssetsEnv extends ServerEnv {
@@ -66,7 +73,7 @@ const CONTENT_SECURITY_POLICY = [
   // gcore.jsdelivr.net：X 岛编辑器内置芦苇娘 GIF 贴纸的图床（点选后需 fetch 为 blob 作为图片附件发送）
   // blob: 供 GLTFLoader 读取模型内嵌贴图时创建的 blob URL（阅读小屋桌宠）
   // fgws3-ocloud.ihep.ac.cn：开放资料库 PDF 由 PDF.js 以 Range fetch 分段拉取
-  "connect-src 'self' blob: https://cloudflareinsights.com https://static.cloudflareinsights.com https://*.hf.space https://gcore.jsdelivr.net https://fgws3-ocloud.ihep.ac.cn",
+  "connect-src 'self' blob: wss://*.loong.me.uk https://cloudflareinsights.com https://static.cloudflareinsights.com https://*.hf.space https://gcore.jsdelivr.net https://fgws3-ocloud.ihep.ac.cn",
   // 俄语工具箱神经语音：/api/tts 同源反代网关 mp3 供 <audio> 播放（手机无本地俄语 TTS）。
   // 网关 origin 由 TG_GATEWAY_URL 在 buildSecurityHeaders() 里动态追加；
   // B站 html5 直链（platform=html5，无 Referer 鉴权，仅校验浏览器 UA）：
@@ -356,6 +363,21 @@ export default {
         status: 404,
         headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=86400' },
       })
+    }
+
+    // 小游戏多人房间的 WebSocket：必须在 SSR 之前直接转给 Durable Object。
+    // 让 TanStack Start 的 server handler 返回 101 会在 dev 的 loopback 升级里
+    // 被框架包装破坏（miniflare 断言失败），所以这里作为 Worker 的第一跳处理。
+    if (routePath === '/api/beats/room' && request.headers.get('upgrade') === 'websocket') {
+      const code = normalizeRoomCode(url.searchParams.get('code'))
+      if (!code) return new Response('Bad room code', { status: 400 })
+      const stub = roomStub(env, code)
+      if (!stub) return new Response('Rooms unavailable', { status: 503 })
+      try {
+        return await stub.fetch(request)
+      } catch {
+        return new Response('Rooms unavailable', { status: 503 })
+      }
     }
 
     // 同源写请求纵深防御（配合 sg_auth 的 SameSite=Lax）：

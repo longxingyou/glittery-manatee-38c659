@@ -84,6 +84,23 @@
       "database_id": "6000768c-14a2-4b4e-b721-9e1ea659031b"
     }
   ],
+  // 小游戏「什么打败什么」的 Durable Objects（SQLite 版，独立于 D1 / Neon 额度）：
+  // - BEATS_CACHE：64 个分片的判定缓存 + 首位发现统计 + 提示来源
+  // - BEATS_BOARD：每周排行榜（单实例）
+  // - BEATS_ROOM ：多人房间，一个 4 位房间码一个实例（WebSocket Hibernation）
+  "durable_objects": {
+    "bindings": [
+      { "name": "BEATS_CACHE", "class_name": "BeatsCacheDO" },
+      { "name": "BEATS_BOARD", "class_name": "BeatsBoardDO" },
+      { "name": "BEATS_ROOM", "class_name": "BeatsRoomDO" }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["BeatsCacheDO", "BeatsBoardDO", "BeatsRoomDO"]
+    }
+  ],
   // 附件二进制存储在 Telegram 云端（经 Bot API 代理转发/取回）：
   // 完全免费、无配额、无需绑卡；分片 ≤19 MiB 绕开 bot 上传 50MB / 下载 20MB 限制。
   // 需要 secrets：TG_BOT_TOKEN（bot token）、TG_STORAGE_CHAT_ID（存文件的私有频道/群组）。

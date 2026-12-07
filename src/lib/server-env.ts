@@ -118,6 +118,53 @@ export interface ServerEnv {
    * 爬虫 Worker 用同名 binding 读写同一库。未配置时相关功能回退外部搜索。
    */
   XDNMB_DB?: D1Database
+  /**
+   * 小游戏「什么打败什么」的 Durable Objects：
+   * - BEATS_CACHE：分片判定缓存 + 首位发现统计 + 提示来源（不占 D1/Neon 额度）
+   * - BEATS_BOARD：每周排行榜（单实例）
+   * - BEATS_ROOM：多人房间，一个 4 位房间码一个实例（WebSocket Hibernation）
+   */
+  BEATS_CACHE?: DurableObjectNamespace
+  BEATS_BOARD?: DurableObjectNamespace
+  BEATS_ROOM?: DurableObjectNamespace
+}
+
+/** Cloudflare Durable Objects 的最小结构类型（避免依赖全局 workers-types） */
+export interface DurableObjectId {
+  toString(): string
+}
+
+export interface DurableObjectStub {
+  fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>
+}
+
+export interface DurableObjectNamespace {
+  idFromName(name: string): DurableObjectId
+  get(id: DurableObjectId): DurableObjectStub
+}
+
+export interface SqlCursor {
+  toArray(): unknown[]
+  [Symbol.iterator](): Iterator<unknown>
+}
+
+export interface SqlStorage {
+  exec(query: string, ...bindings: unknown[]): SqlCursor
+}
+
+export interface DurableObjectStorage {
+  sql: SqlStorage
+  get<T = unknown>(key: string): Promise<T | undefined>
+  put<T = unknown>(key: string, value: T): Promise<void>
+  setAlarm(scheduledTime: number): Promise<void>
+  deleteAll?(): Promise<void>
+}
+
+export interface DurableObjectState {
+  storage: DurableObjectStorage
+  acceptWebSocket(ws: unknown): void
+  getWebSockets(): unknown[]
+  blockConcurrencyWhile(fn: () => Promise<void>): void
 }
 
 /** Cloudflare D1 数据库的最小类型（避免依赖 @cloudflare/workers-types 全局） */

@@ -19,6 +19,13 @@ export type PublicSection = {
 
 export const PUBLIC_SECTIONS: PublicSection[] = [
   {
+    path: '/games/beats',
+    label: 'What Beats What',
+    description: 'AI word game: name what beats the previous item, daily challenge and multiplayer rooms',
+    changefreq: 'weekly',
+    priority: '0.7',
+  },
+  {
     path: '/archive',
     label: 'Archive',
     description: 'all posts in chronological order',

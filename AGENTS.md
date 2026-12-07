@@ -14,6 +14,7 @@ Syntax Garden is a TanStack Start application deployed on Cloudflare Workers (`w
 - `src/lib/markdown.ts`: Safe Markdown and KaTeX rendering shared by posts and comments.
 - `db/`: Drizzle schema (`users` + 10 content tables) and the Neon serverless client; tables are auto-created with idempotent SQL on first use.
 - `db/d1.ts` + `db/d1-schema.sql`: X岛本地搜索索引（D1 `xdnmb-index`，FTS5 trigram）；主站只读，爬虫 Worker 读写。
+- `worker/beats-*.ts`: 小游戏「什么打败什么」的 Durable Objects（`BEATS_CACHE` 64 分片判定缓存 + 首位发现、`BEATS_BOARD` 周榜、`BEATS_ROOM` 4 位房间码实时房间，WebSocket Hibernation）。类必须从 `worker.ts` 导出。
 - `crawler/`: 独立 X岛爬虫 Worker（5 分钟 timeline 增量 + 6 小时版面枚举），部署名 `xdnmb-crawler`，与主站共享同一 D1。
 - `wrangler.jsonc` / `worker.ts`: Worker config, security headers and CSP (iframe game hosts must be added to `frame-src`).
 
@@ -21,7 +22,7 @@ Syntax Garden is a TanStack Start application deployed on Cloudflare Workers (`w
 
 - Use TypeScript and functional React components.
 - Keep route files focused; reusable UI belongs in `src/components/`.
-- Add persistent structured data only through Neon Postgres (`db/index.ts`).
+- Add persistent structured data only through Neon Postgres (`db/index.ts`). Exception: the first-party mini-game uses Durable Objects (`worker/beats-*.ts`) for its judgment cache, weekly board and rooms — never route game traffic to Neon or D1.
 - Secrets are Worker secrets / `.dev.vars` (`DATABASE_URL`, `RESEND_API_KEY`, `RESEND_FROM`, `ADMIN_EMAILS`); never commit them.
 - Use semantic CSS variables from `src/styles.css` for both themes.
 - Preserve the VS Code-inspired workbench language and compact editor chrome.
@@ -43,7 +44,8 @@ This register tracks all free-tier quotas and mitigations. Check monthly; treat 
 |---------|--------------|-------------------|------------|-------------------|
 | **Neon Compute** | 100 CU-h/month (free plan, 0.25 CU default; ~400 wall-hours) | Cron `0 * * * *` ≈ 15 CU-h/month. Converter 5-second idle polling is gated by the `preview:pending` KV marker so idle polls no longer query Neon. Free plan pins autoscaling to 0.25 CU and fixes auto-suspend at 5 min (`suspend_timeout_seconds=0` = default 300 s; the suspend interval is not editable on free plan — API returns "modifying the suspend interval is not permitted on this account"). Daily logical backup to OSCA (`neondb/snapshots/`, task `NeonDailyBackup` 04:20, 7-day retention). | Medium | If usage again approaches 80 %, raise cron to 2 h (KV TTL 3 h) or rely on the VPS degraded store. |
 | **Neon Storage** | 500 MB | Static posts + comments only. Monitor via Neon dashboard. | Low | Prune old comments / backfill from VPS degraded store if >400 MB. |
-| **Cloudflare Workers** | 100,000 req/day | `wenyuan-sync` batched at ≤12 PUT + ≤10 DELETE per hourly tick. Scanner probes (`/sql`, `*.php`, `/.env`) short-circuit to plain 404 before SSR. `xdnmb-crawler` 5 分钟 cron ≈ 9.5k 子请求/天（独立 Worker，但与主站共用账号额度）。 | Low | Increase tick interval or add request sampling. |
+| **Cloudflare Workers** | 100,000 req/day | `wenyuan-sync` batched at ≤12 PUT + ≤10 DELETE per hourly tick. Scanner probes (`/sql`, `*.php`, `/.env`) short-circuit to plain 404 before SSR. `xdnmb-crawler` 5 分钟 cron ≈ 9.5k 子请求/天（独立 Worker，但与主站共用账号额度）。游戏新增 `/api/beats/run|event|daily` 均为轻量 JSON，事件在客户端按 8 秒/20 条批量发送。 | Low | Increase tick interval or add request sampling. |
+| **CF Durable Objects** | Free plan: 100k requests/day, 5M row reads/day, 100k row writes/day, 5 GB SQLite. WebSocket connect = 1 request, downstream messages free, upstream counted 20:1. | `BEATS_CACHE` 64 分片（判定缓存 + 首位发现 + 提示来源 + 提示缓存 + 匿名日聚合；`hits` 60 秒去抖，判定 90 天 / 提示 30 天 TTL 清理）、`BEATS_BOARD` 周榜（一次性 run token + 服务端计时）与每日挑战聚合（一局完成一条写入）、`BEATS_ROOM` 一个 4 位房间码一个实例（WebSocket Hibernation，AI 补位与断线接管，大厅 2h 无人 / 结束后 30min 自动清理）。游戏不写 Neon / D1。 | Low | 提示优先读缓存；必要时把 `BEATS_CACHE` 分片数从 64 调大或降低提示频率。 |
 | **CF KV Writes (SG_CACHE)** | 1,000/day | `wenyuan-sync` only writes state when `updated > 0`; X岛收藏/订阅/饼干降级镜像只在管理员操作时写。 | Low | Batch more aggressively or move mirror to VPS degraded store. |
 | **CF D1 (`xdnmb-index`)** | 5 GB storage / 5M rows read / 100k rows written per day | 爬虫 5 分钟增量（每轮约 25 次 D1 查询）+ 6 小时 catalog；GitHub Actions 承担全量枚举与积压消化（每 2 小时认领 250 串）。 | Low | 爬虫降频（5→15 分钟）或暂停 deep-crawl workflow。 |
 | **CF Pages（课程站）** | 500 builds/月，单站 20,000 文件，静态请求不限量 | 16 个多文件课程站（MIT OCW 等）由 `scripts/deploy-library-sites.mjs` 直传独立项目（`sg-lib-*`，已绑定 `*.loong.me.uk`），默认生成 Pagefind 站内搜索（`--max-fragments 400`，部署前 19,500 文件保护），主站 `web.json` 只存链接，无构建步骤。 | Low | 合并低频站点或只保留访问量高的课程站。 |

@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router'
 import { ArrowLeft, ArrowRight, ChevronLeft, ListTree, Printer, RefreshCw, X } from 'lucide-react'
 import { useT } from '../lib/i18n'
 import { extractHeadingsFromHtml, renderMarkdown } from '../lib/markdown'
+import { useTableTools } from './table-tools'
 import type { OutlineHeading } from './article-outline'
 import {
   GROUPS,
@@ -129,6 +130,7 @@ export function LessonPage({ les, source }: { les: LessonMeta; source?: string }
     [html],
   )
   const activeId = useActiveSection(headings, les.id)
+  useTableTools(bodyRef, les.id)
 
   // 浮层没有遮罩，所以用「点到面板/按钮之外就关」代替点遮罩关；Esc 同样关闭
   React.useEffect(() => {

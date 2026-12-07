@@ -5,6 +5,7 @@ import { ArticleBreadcrumb, ArticleConnections, ArticleSeriesBanner, InternalLin
 import { ArticleImageLightbox, useArticleImageLightbox } from '@/components/article-lightbox'
 import { ArticleOutline } from '@/components/article-outline'
 import { useCodeBlockTools } from '@/components/code-block-tools'
+import { useTableTools } from '@/components/table-tools'
 import { CommentSection } from '@/components/comment-section'
 import { ScrollOrb } from '@/components/scroll-orb'
 import { AttachmentPanel, publicServerFns } from '@/components/public-fns'
@@ -158,6 +159,7 @@ function RouteComponent() {
   const [eggMenuOpen, setEggMenuOpen] = useState(false)
   useMermaidLazy(articleRef)
   useCodeBlockTools(articleRef, post.slug)
+  useTableTools(articleRef, post.slug)
   const lightbox = useArticleImageLightbox(articleRef)
   // markdown 产物一次计算、两处复用（正文渲染 + SSR 大纲提取），
   // 使大纲按钮直接进入首屏 HTML（不依赖水合，弱网下也可见）

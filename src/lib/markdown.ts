@@ -440,6 +440,35 @@ export function renderMarkdown(source: string, headingShift = 0, options: Render
         return `<h${level} id="${finalSlug}">${rendered} <a href="#${finalSlug}" class="anchor" aria-hidden="true">#</a></h${level}>\n`
       },
 
+      table(this: unknown, token: {
+        header: { tokens: Token[]; align: 'center' | 'left' | 'right' | null }[]
+        rows: { tokens: Token[]; align: 'center' | 'left' | 'right' | null }[][]
+      }) {
+        const parser = (this as { parser: { parseInline: (tokens: Token[]) => string } }).parser
+        const cell = (
+          value: { tokens: Token[]; align: 'center' | 'left' | 'right' | null },
+          isHeader: boolean,
+        ) => {
+          const tag = isHeader ? 'th' : 'td'
+          const align = value.align ? ` align="${value.align}"` : ''
+          const scope = isHeader ? ' scope="col"' : ''
+          return `<${tag}${align}${scope}>${parser.parseInline(value.tokens)}</${tag}>`
+        }
+        const cols = token.header.length
+        const rows = token.rows.length
+        const head = `<thead><tr>${token.header.map((value) => cell(value, true)).join('')}</tr></thead>`
+        const body = rows
+          ? `<tbody>${token.rows.map((row) => `<tr>${row.map((value) => cell(value, false)).join('')}</tr>`).join('')}</tbody>`
+          : ''
+        const modifiers = [
+          cols >= 4 ? 'md-table--wide' : '',
+          rows >= 14 ? 'md-table--tall' : '',
+        ].filter(Boolean).join(' ')
+        const shellClass = `md-table-shell${modifiers ? ` ${modifiers}` : ''}`
+        const tableClass = `md-table${modifiers ? ` ${modifiers}` : ''}`
+        return `<div class="${shellClass}"><div class="md-table-scroll" data-cols="${cols}" data-rows="${rows}"><table class="${tableClass}">${head}${body}</table></div></div>\n`
+      },
+
       code: ({ text, lang }: { text: string; lang?: string }) => {
         const code = escapeHtml(text.replace(/\n$/, ''))
         if (lang && lang.toLowerCase() === 'mermaid') {

@@ -8,7 +8,7 @@
  * - 摘要来自公网，属于不可信数据：清洗掉控制字符、尖括号、花括号与反引号。
  */
 
-import { getEnv } from './server-env.js'
+import { getEnv, type ServerEnv } from './server-env.js'
 
 const TIMEOUT_MS = 4_000
 const OK_TTL_MS = 10 * 60 * 1000
@@ -45,8 +45,13 @@ function remember(key: string, text: string | null): void {
 }
 
 /** 搜索一个词的释义/梗；返回可直接塞进提示词的纯文本，失败返回 null */
-export async function searchContext(word: string, lang: SearchLang, engines: string): Promise<string | null> {
-  const env = getEnv()
+export async function searchContext(
+  word: string,
+  lang: SearchLang,
+  engines: string,
+  envOverride?: Partial<ServerEnv>,
+): Promise<string | null> {
+  const env = envOverride ?? getEnv()
   const base = (env.BEATS_SEARCH_URL || '').trim().replace(/\/+$/, '')
   const token = (env.BEATS_SEARCH_TOKEN || '').trim()
   if (!base || !token) return null

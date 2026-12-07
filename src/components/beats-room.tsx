@@ -11,69 +11,19 @@ import {
   type ThemeId,
 } from '@/lib/beats-game'
 import { trackBeat } from '@/lib/beats-analytics'
+import type {
+  RoomClientMessage,
+  RoomMode,
+  RoomServerMessage,
+  RoomWire,
+} from '@/lib/beats-room-types'
 
 /**
  * 多人房间 UI：创建/加入 + 房间内实时对战。
  * 所有规则由 BeatsRoomDO 裁决，这里只渲染公开状态并发送动作。
  */
 
-type RoomMode = 'duel' | 'elimination' | 'team' | 'buzzer' | 'blind' | 'audience'
-type Phase = 'lobby' | 'turn' | 'submit' | 'vote' | 'reveal' | 'finished'
-
-interface RoomPlayer {
-  id: string
-  name: string
-  score: number
-  alive: boolean
-  team: 'A' | 'B' | null
-  ready: boolean
-  connected: boolean
-  isHost: boolean
-  spectator: boolean
-  /** 明确标注的 AI 补位玩家 */
-  bot?: boolean
-  botStyle?: 'steady' | 'chaotic' | 'obscure'
-  answered: boolean
-  answer: string
-  wager: number
-  double: boolean
-  items: { skip: number; double: number }
-}
-
-interface RoundResult {
-  playerId: string
-  word: string
-  verdict: 'win' | 'lose' | 'unknown'
-  reason: string
-  emoji: string
-  spice: number
-  at: number
-}
-
-interface RoomData {
-  code: string
-  mode: RoomMode
-  lang: Lang
-  theme: ThemeId
-  settings: { wager: boolean; items: boolean; audience: boolean; botFill: boolean; timeoutSec: number }
-  phase: Phase
-  round: number
-  chain: string[]
-  notes: Record<string, { reason: string; emoji: string; spice: number }>
-  turnId: string | null
-  deadline: number
-  lastResult: RoundResult | null
-  roundResults: RoundResult[]
-  votes: { overturn: number; uphold: number; voters: string[]; pending: { playerId: string; word: string; verdict: 'win' | 'lose' } | null }
-  winner: string | null
-  hostId: string
-  players: RoomPlayer[]
-  youId: string | null
-  log: Array<{ at: number; kind: string; text: string }>
-  cfg: { min: number; max: number; turn: boolean; teams: boolean; audience: boolean; timeout: number }
-  raceTarget: number
-  maxRounds: number
-}
+type RoomData = RoomWire
 
 const MODES: RoomMode[] = ['elimination', 'duel', 'team', 'buzzer', 'blind', 'audience']
 
@@ -168,9 +118,9 @@ export function BeatsRoom({
       ws.onerror = () => setConnected(false)
       ws.onmessage = (ev) => {
         try {
-          const data = JSON.parse(String(ev.data)) as { type?: string; state?: RoomData; code?: string }
-          if (data.type === 'state' && data.state) setRoom(data.state)
-          else if (data.type === 'toast' && data.code) setToast(t(`beats.room.toast.${data.code}`))
+          const data = JSON.parse(String(ev.data)) as RoomServerMessage
+          if (data.type === 'state') setRoom(data.state)
+          else if (data.type === 'toast') setToast(t(`beats.room.toast.${data.code}`))
         } catch {
           // ignore
         }
@@ -201,7 +151,7 @@ export function BeatsRoom({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [code, wantSpectate])
 
-  const send = (payload: Record<string, unknown>) => {
+  const send = (payload: RoomClientMessage) => {
     try {
       wsRef.current?.send(JSON.stringify(payload))
     } catch {

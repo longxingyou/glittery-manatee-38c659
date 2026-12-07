@@ -2,6 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
 
 import { getEnv } from '../lib/server-env.js'
+import { beatsRateLimited, clientIdSchema } from '../lib/beats-guard.js'
 import { boardSubmit, boardTop, type BoardData } from '../lib/beats-do.js'
 
 /**
@@ -18,7 +19,7 @@ const submitSchema = z.object({
   player: z.string().trim().min(1).max(24),
   score: z.number().int().min(0).max(200),
   runId: z.string().min(8).max(80),
-  clientId: z.string().regex(/^[A-Za-z0-9_-]{6,40}$/),
+  clientId: clientIdSchema,
 })
 
 function json(data: unknown, status = 200): Response {
@@ -44,16 +45,7 @@ export const Route = createFileRoute('/api/beats/leaderboard')({
 
       POST: async ({ request }) => {
         const env = getEnv()
-        const limiter = env.BEATS_JUDGE_LIMITER
-        if (limiter) {
-          const ip = request.headers.get('cf-connecting-ip') || 'unknown'
-          try {
-            const { success } = await limiter.limit({ key: ip })
-            if (!success) return json({ ok: false, error: 'rate' }, 429)
-          } catch {
-            // ignore
-          }
-        }
+        if (await beatsRateLimited(env, request)) return json({ ok: false, error: 'rate' }, 429)
 
         let body: unknown
         try {

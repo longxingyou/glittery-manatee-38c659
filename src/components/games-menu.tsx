@@ -15,13 +15,10 @@ interface GameDef {
   url: string
   /** 对方站点发送 X-Frame-Options 禁止内嵌：不渲染 iframe，直接给「新标签打开」引导 */
   noEmbed?: boolean
-  /** 站点自建页面（同源）：不参与第三方域名预热与 frame-src 白名单 */
-  self?: boolean
 }
 
 const GAMES: GameDef[] = [
-  // 第一方游戏：同源页面，判定接口 /api/beats（外部 LLM + 本地规则兜底）
-  { id: 'beats', nameKey: 'beats.name', descKey: 'beats.desc', url: '/play/beats', self: true },
+  // 第一方游戏不再内嵌：{ } 弹窗只放第三方游戏，入口改由头部 arcade.secret 链接到 /games/beats
   { id: 'chemiss', nameKey: 'games.chemiss.name', descKey: 'games.chemiss.desc', url: 'https://bil812.github.io/Chemiss/' },
   { id: 'tetris', nameKey: 'games.tetris.name', descKey: 'games.tetris.desc', url: 'https://chvin.github.io/react-tetris/' },
   // play2048.co 用 frame-ancestors 'self' 禁止第三方嵌入，改用无此限制的 2048.org
@@ -35,8 +32,8 @@ function gameName(g: GameDef, t: (k: string) => string): string {
   return g.nameKey ? t(g.nameKey) : g.id
 }
 
-/** 允许被 frame-src 嵌入的域名（与安全头中间件中的 CSP 保持一致；同源游戏不需要） */
-export const GAME_FRAME_HOSTS = GAMES.filter((g) => !g.self).map((g) => new URL(g.url).host)
+/** 允许被 frame-src 嵌入的域名（与安全头中间件中的 CSP 保持一致） */
+export const GAME_FRAME_HOSTS = GAMES.map((g) => new URL(g.url).host)
 
 /** 注入 <link rel="dns-prefetch|preconnect">（幂等），加速第三方游戏站首次连接 */
 function ensureWarmLink(rel: string, href: string) {
@@ -52,10 +49,8 @@ function ensureWarmLink(rel: string, href: string) {
 
 function warmGameHosts(active: GameDef) {
   // 全部候选域名先做廉价的 DNS 预解析，当前游戏域名升级为完整预连接
-  for (const g of GAMES) {
-    if (!g.self) ensureWarmLink('dns-prefetch', new URL(g.url).origin)
-  }
-  if (!active.self) ensureWarmLink('preconnect', new URL(active.url).origin)
+  for (const g of GAMES) ensureWarmLink('dns-prefetch', new URL(g.url).origin)
+  ensureWarmLink('preconnect', new URL(active.url).origin)
 }
 
 export function GamesMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -140,11 +135,11 @@ export function GamesMenu({ open, onClose }: { open: boolean; onClose: () => voi
     <div className="modal-backdrop games-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <div className="games-modal" role="dialog" aria-modal="true" aria-label={t('games.center')}>
         <header className="games-head">
-          {/* 彩蛋：点击弹窗头部的 🎮 图标跳转到作者主站 */}
+          {/* 彩蛋：点击弹窗头部的 🎮 图标跳转到第一方游戏「什么打败什么」的玩法页 */}
           <a
             className="brand-mark"
             style={{ color: 'var(--accent)' }}
-            href="https://叫我.mom"
+            href="/games/beats"
             aria-label={t('games.brand.link')}
             title={t('games.brand.link')}
           >

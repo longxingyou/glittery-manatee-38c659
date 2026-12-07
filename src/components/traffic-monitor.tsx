@@ -1,3 +1,4 @@
+import '@/lib/i18n-messages/domains/admin'
 import * as React from 'react'
 import { Activity, ArrowDown, ArrowUp, RefreshCw } from 'lucide-react'
 

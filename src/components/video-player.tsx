@@ -1,3 +1,4 @@
+import '@/lib/i18n-messages/domains/video'
 import * as React from 'react'
 import {
   Captions,

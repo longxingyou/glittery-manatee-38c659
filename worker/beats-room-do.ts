@@ -13,24 +13,31 @@
  * 传输：WebSocket Hibernation API；状态持久化在 DO storage，休眠后可恢复。
  */
 
-import { sanitizeNickname, sanitizeText } from '../src/lib/beats-rules.js'
+import { isClientId, sanitizeNickname, sanitizeText, type Lang } from '../src/lib/beats-rules.js'
 import { configFromEnv, judgePair, verdictCacheKey, type JudgeConfig } from '../src/lib/beats-judge.js'
 import { doHints, doLookupVerdict, doRecordVerdict } from '../src/lib/beats-do.js'
-import { THEME_STARTS, THEME_IDS, type ThemeId } from '../src/lib/beats-game.js'
+import { THEME_STARTS, THEME_IDS } from '../src/lib/beats-words.js'
+import type { ThemeId } from '../src/lib/beats-types.js'
+import {
+  BOT_FALLBACK,
+  BOT_MS,
+  BOT_NAMES,
+  MAX_ROUNDS,
+  MODE_CFG,
+  RACE_TARGET,
+  VOTE_MS,
+  chooseBotWord,
+  type BotStyle,
+} from '../src/lib/beats-room-rules.js'
+import type {
+  PendingVoteWire,
+  RoomMode,
+  RoomPhase,
+  RoomSettings,
+  RoomWire,
+  RoundResultWire,
+} from '../src/lib/beats-room-types.js'
 import type { DurableObjectState, ServerEnv } from '../src/lib/server-env.js'
-
-type RoomMode = 'duel' | 'elimination' | 'team' | 'buzzer' | 'blind' | 'audience'
-type Phase = 'lobby' | 'turn' | 'submit' | 'vote' | 'reveal' | 'finished'
-type Lang = 'zh' | 'en' | 'ru'
-
-interface RoomSettings {
-  wager: boolean
-  items: boolean
-  audience: boolean
-  /** 人不够时用明确标注的 AI 补位；断线也由 AI 接管一回合 */
-  botFill: boolean
-  timeoutSec: number
-}
 
 interface Player {
   id: string
@@ -45,7 +52,7 @@ interface Player {
   /** 明确标注的 AI 玩家；不会伪装成人名 */
   bot?: boolean
   /** AI 选词人格：稳健 / 整活 / 冷门 */
-  botStyle?: 'steady' | 'chaotic' | 'obscure'
+  botStyle?: BotStyle
   wager: number
   double: boolean
   items: { skip: number; double: number }
@@ -54,15 +61,7 @@ interface Player {
   eliminatedRound: number
 }
 
-interface RoundResult {
-  playerId: string
-  word: string
-  verdict: 'win' | 'lose' | 'unknown'
-  reason: string
-  emoji: string
-  spice: number
-  at: number
-}
+type RoundResult = RoundResultWire
 
 interface PendingVote {
   playerId: string
@@ -84,7 +83,7 @@ interface RoomState {
   settings: RoomSettings
   /** 创建房间时从主站解析出的裁判配置（含 key，只存在 DO 内部） */
   judge: JudgeConfig | null
-  phase: Phase
+  phase: RoomPhase
   round: number
   chain: string[]
   notes: Record<string, { reason: string; emoji: string; spice: number }>
@@ -101,33 +100,6 @@ interface RoomState {
   botAt?: number
   createdAt: number
   updatedAt: number
-}
-
-const MODE_CFG: Record<RoomMode, { min: number; max: number; turn: boolean; teams: boolean; audience: boolean; timeout: number }> = {
-  duel: { min: 2, max: 2, turn: true, teams: false, audience: false, timeout: 60 },
-  elimination: { min: 3, max: 8, turn: true, teams: false, audience: false, timeout: 45 },
-  team: { min: 4, max: 8, turn: true, teams: true, audience: false, timeout: 45 },
-  buzzer: { min: 2, max: 8, turn: false, teams: false, audience: false, timeout: 20 },
-  blind: { min: 2, max: 8, turn: false, teams: false, audience: false, timeout: 45 },
-  audience: { min: 3, max: 8, turn: true, teams: false, audience: true, timeout: 45 },
-}
-
-const RACE_TARGET = 7
-const MAX_ROUNDS = 12
-const VOTE_MS = 15_000
-const BOT_MS = 1_700
-
-const BOT_NAMES: Record<Lang, string[]> = {
-  zh: ['AI · 稳健', 'AI · 整活', 'AI · 冷门', 'AI · 杠精', 'AI · 慢热', 'AI · 暴走', 'AI · 学术'],
-  en: ['AI · Steady', 'AI · Chaotic', 'AI · Obscure', 'AI · Nitpick', 'AI · Warmup', 'AI · Wild', 'AI · Academic'],
-  ru: ['AI · Ровный', 'AI · Дерзкий', 'AI · Редкий', 'AI · Зануда', 'AI · Разогрев', 'AI · Дикий', 'AI · Учёный'],
-}
-
-/** 没有玩家提示时的通用兜底词：不保证赢，但保证 AI 能出招 */
-const BOT_FALLBACK: Record<Lang, string[]> = {
-  zh: ['时间', '重力', '黑洞', '洪水', '推土机', '冬天', '噪音'],
-  en: ['time', 'gravity', 'a black hole', 'a flood', 'a bulldozer', 'winter', 'noise'],
-  ru: ['время', 'гравитация', 'чёрная дыра', 'наводнение', 'бульдозер', 'зима', 'шум'],
 }
 
 const PROTOCOLS: Array<JudgeConfig['provider']> = [
@@ -148,7 +120,7 @@ function cleanName(raw: string): string {
 }
 
 function validId(raw: string): string | null {
-  return /^[A-Za-z0-9_-]{6,40}$/.test(raw) ? raw : null
+  return isClientId(raw) ? raw : null
 }
 
 function aliveOf(state: RoomState): Player[] {
@@ -228,7 +200,7 @@ export class BeatsRoomDO {
     }
   }
 
-  private publicState(state: RoomState, youId: string | null) {
+  private publicState(state: RoomState, youId: string | null): RoomWire {
     return {
       code: state.code,
       mode: state.mode,
@@ -243,7 +215,18 @@ export class BeatsRoomDO {
       deadline: state.deadline,
       lastResult: state.lastResult,
       roundResults: state.phase === 'reveal' || state.phase === 'finished' ? state.roundResults : [],
-      votes: state.votes,
+      votes: {
+        overturn: state.votes.overturn,
+        uphold: state.votes.uphold,
+        voters: state.votes.voters,
+        pending: state.votes.pending
+          ? ({
+              playerId: state.votes.pending.playerId,
+              word: state.votes.pending.word,
+              verdict: state.votes.pending.verdict,
+            } satisfies PendingVoteWire)
+          : null,
+      },
       winner: state.winner,
       hostId: state.hostId,
       players: state.players.map((p) => ({
@@ -930,20 +913,14 @@ export class BeatsRoomDO {
     const prev = state.chain[state.chain.length - 1]!
     const used = new Set(state.chain.map((w) => norm(w)))
     const style = player?.botStyle ?? 'chaotic'
-    const choose = (pool: string[]): string => {
-      if (!pool.length) return ''
-      if (style === 'steady') return pool[0]!
-      if (style === 'obscure') return pool[pool.length - 1]!
-      return pool[Math.floor(Math.random() * pool.length)]!
-    }
     try {
       const rows = await doHints(this.env, state.lang, prev, state.chain, 8)
       const pool = rows.map((r) => r.word).filter((w) => w && !used.has(norm(w)))
-      if (pool.length) return choose(pool)
+      if (pool.length) return chooseBotWord(pool, style)
     } catch {
       // DO 不可用时用兜底词
     }
-    return choose(BOT_FALLBACK[state.lang].filter((w) => !used.has(norm(w))))
+    return chooseBotWord(BOT_FALLBACK[state.lang].filter((w) => !used.has(norm(w))), style)
   }
 
   private async botTurn(state: RoomState, player: Player): Promise<void> {

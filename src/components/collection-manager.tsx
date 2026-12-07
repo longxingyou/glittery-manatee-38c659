@@ -1,3 +1,4 @@
+import '@/lib/i18n-messages/domains/admin'
 import { ArrowDown, ArrowUp, GripVertical, Layers, Plus, Save, Search, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {

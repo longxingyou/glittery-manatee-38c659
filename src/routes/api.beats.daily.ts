@@ -2,6 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
 
 import { getEnv } from '../lib/server-env.js'
+import { beatsRateLimited } from '../lib/beats-guard.js'
 import { dailyComplete, dailyStats } from '../lib/beats-do.js'
 
 /**
@@ -38,15 +39,8 @@ export const Route = createFileRoute('/api/beats/daily')({
       },
       POST: async ({ request }) => {
         const env = getEnv()
-        const limiter = env.BEATS_JUDGE_LIMITER
-        if (limiter) {
-          const ip = request.headers.get('cf-connecting-ip') || 'unknown'
-          try {
-            const { success } = await limiter.limit({ key: ip })
-            if (!success) return Response.json({ ok: false, error: 'rate' }, { status: 429 })
-          } catch {
-            // ignore
-          }
+        if (await beatsRateLimited(env, request)) {
+          return Response.json({ ok: false, error: 'rate' }, { status: 429 })
         }
         let body: unknown
         try {

@@ -2,6 +2,9 @@ import * as React from 'react'
 import { useSyncExternalStore } from 'react'
 import type { CategoryLabel } from './utils'
 import { writeLangCookie } from './locale'
+import { zh } from './i18n-messages/zh'
+import { en } from './i18n-messages/en'
+import { ru } from './i18n-messages/ru'
 
 // ──────────────────────────────────────────────
 // 语言定义
@@ -23,44 +26,21 @@ export const LANG_LABEL: Record<Lang, string> = {
 const STORAGE_KEY = 'sg_lang'
 
 // ──────────────────────────────────────────────
-// 翻译词典（扁平 key，按模块分组）
+// 翻译词典（扁平 key，按语言拆分到 i18n-messages/*）
 // ──────────────────────────────────────────────
 type Dict = Record<string, string>
 
-// 占位：词典内容在各组件改造时通过 mergeDict 追加
-const zh: Dict = {}
-const en: Dict = {}
-const ru: Dict = {}
-
 const DICTS: Record<Lang, Dict> = { zh, en, ru }
 
-// 循环依赖兼容：ESM 中 `import './i18n-messages'` 会先于本模块体求值，
-// messages 顶层立即调用 mergeDict 时 DICTS 尚在 TDZ（workerd 原生 ESM 会抛
-// ReferenceError，Vite/Node 打包顺序不同会掩盖此问题）。
-// var 声明在模块实例化阶段即完成提升（无 TDZ），早到的注册先入队，初始化后冲刷。
-// eslint-disable-next-line no-var
-var _liveDicts: Record<Lang, Dict> | null = null
-// eslint-disable-next-line no-var
-var _earlyDictEntries: Array<{ lang: Lang; entries: Dict }> | undefined
-
 /**
- * 追加词典条目（模块加载时调用）。
- * 由 src/lib/i18n-messages.ts 统一注册全部文案。
+ * 按域注册文案（由 i18n-messages/domains/* 在模块加载时调用）。
+ * 这些模块只被对应路由/懒加载组件引入，因此不会进入首屏包。
  */
-export function mergeDict(lang: Lang, entries: Dict) {
-  if (_liveDicts) {
-    Object.assign(_liveDicts[lang], entries)
-  } else {
-    ;(_earlyDictEntries ||= []).push({ lang, entries })
+export function registerMessages(patch: Partial<Record<Lang, Dict>>): void {
+  for (const { code } of LANGS) {
+    const entries = patch[code]
+    if (entries) Object.assign(DICTS[code], entries)
   }
-}
-
-// DICTS 就绪：冲刷早到的注册并切换为直写
-_liveDicts = DICTS
-{
-  const queued = _earlyDictEntries
-  _earlyDictEntries = undefined
-  if (queued) for (const { lang, entries } of queued) Object.assign(DICTS[lang], entries)
 }
 
 // ──────────────────────────────────────────────
@@ -215,6 +195,3 @@ export function useCatName(): (name: string) => string {
   useSyncExternalStore(subscribeCategoryLabels, () => categoryVersion, () => categoryVersion)
   return React.useCallback((name: string) => categoryNameFor(name, lang), [lang, categoryVersion])
 }
-
-// 注册全部三语文案（副作用导入，须在文件末尾确保 mergeDict 已定义）
-import './i18n-messages'

@@ -1,3 +1,4 @@
+import '@/lib/i18n-messages/domains/ru'
 import * as React from 'react'
 import { BookA, BookOpen, Boxes, Check, Copy, Delete, Keyboard, Repeat, Type } from 'lucide-react'
 

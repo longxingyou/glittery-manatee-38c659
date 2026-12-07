@@ -1,3 +1,4 @@
+import '@/lib/i18n-messages/domains/beats-landing'
 import { createFileRoute } from '@tanstack/react-router'
 import { ArrowRight, Sparkles } from 'lucide-react'
 

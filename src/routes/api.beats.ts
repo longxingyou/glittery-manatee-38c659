@@ -2,6 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
 
 import { getEnv } from '../lib/server-env.js'
+import { beatsRateLimited } from '../lib/beats-guard.js'
 import { isInjectionAttempt, normalizeItem, sanitizeText, type Lang } from '../lib/beats-rules.js'
 import { judgePair, verdictCacheKey, type PairResult } from '../lib/beats-judge.js'
 import { resolveJudgeConfig } from '../lib/beats-config.js'
@@ -64,16 +65,7 @@ export const Route = createFileRoute('/api/beats')({
         const env = getEnv()
 
         // 限流：按 CF 客户端 IP，绑定缺失时（本地/未配置）直接放行
-        const limiter = env.BEATS_JUDGE_LIMITER
-        if (limiter) {
-          const ip = request.headers.get('cf-connecting-ip') || 'unknown'
-          try {
-            const { success } = await limiter.limit({ key: ip })
-            if (!success) return json({ ok: false, error: 'rate' }, 429)
-          } catch {
-            // 限流器异常不阻断游戏
-          }
-        }
+        if (await beatsRateLimited(env, request)) return json({ ok: false, error: 'rate' }, 429)
 
         let body: unknown
         try {

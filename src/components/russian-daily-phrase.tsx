@@ -1,3 +1,4 @@
+import '@/lib/i18n-messages/domains/ru'
 /**
  * 每日一句 / 短语轮换面板（从 russian-toolkit.tsx 拆出，React.lazy 按需加载）。
  * src/lib/russian-phrases.ts（8 大分类 × ~150 条三语句，878KB 源码）只被本组件

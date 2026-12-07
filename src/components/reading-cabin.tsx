@@ -1,3 +1,4 @@
+import '@/lib/i18n-messages/domains/cabin'
 import * as React from 'react'
 import { Link } from '@tanstack/react-router'
 import {

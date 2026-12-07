@@ -2,6 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
 
 import { getEnv } from '../lib/server-env.js'
+import { beatsRateLimited, clientIdSchema } from '../lib/beats-guard.js'
 import { boardStartRun } from '../lib/beats-do.js'
 
 /**
@@ -12,7 +13,7 @@ import { boardStartRun } from '../lib/beats-do.js'
  */
 
 const bodySchema = z.object({
-  clientId: z.string().regex(/^[A-Za-z0-9_-]{6,40}$/),
+  clientId: clientIdSchema,
 })
 
 export const Route = createFileRoute('/api/beats/run')({
@@ -20,15 +21,8 @@ export const Route = createFileRoute('/api/beats/run')({
     handlers: {
       POST: async ({ request }) => {
         const env = getEnv()
-        const limiter = env.BEATS_JUDGE_LIMITER
-        if (limiter) {
-          const ip = request.headers.get('cf-connecting-ip') || 'unknown'
-          try {
-            const { success } = await limiter.limit({ key: ip })
-            if (!success) return Response.json({ ok: false, error: 'rate' }, { status: 429 })
-          } catch {
-            // 限流器异常不阻断开局
-          }
+        if (await beatsRateLimited(env, request)) {
+          return Response.json({ ok: false, error: 'rate' }, { status: 429 })
         }
         let body: unknown
         try {

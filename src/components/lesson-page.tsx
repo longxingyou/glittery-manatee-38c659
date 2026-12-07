@@ -1,3 +1,4 @@
+import '@/lib/i18n-messages/domains/ru'
 import * as React from 'react'
 import { Link } from '@tanstack/react-router'
 import { ArrowLeft, ArrowRight, ChevronLeft, ListTree, Printer, RefreshCw, X } from 'lucide-react'

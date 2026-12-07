@@ -6,6 +6,7 @@
  */
 
 import { isInjectionAttempt, normalizeItem, sanitizeText, type Lang } from './beats-rules.js'
+import { BEATS_SERVER_CACHE_TAG } from './beats-version.js'
 import { preJudge } from './beats-precomputed.js'
 import { judgeWithLlm, suggestBeats, type LlmConfig, type LlmProtocol } from './beats-llm.js'
 import { searchContext } from './beats-search.js'
@@ -55,14 +56,14 @@ export function verdictCacheKey(
   engines: string,
   criteria: string,
 ): string {
-  return `p1.10|${lang}|${hash64(
+  return `${BEATS_SERVER_CACHE_TAG}|${lang}|${hash64(
     `${normalizeItem(prev)}\u0000${normalizeItem(next)}\u0000${search ? 1 : 0}\u0000${engines}\u0000${criteria}`,
   )}`
 }
 
 /** 提示缓存键：不含 next，按目标词 + 语言 + 自定义标准复用 */
 export function hintCacheKey(lang: Lang, prev: string, criteria: string): string {
-  return `p1.10|hint|${lang}|${hash64(`${normalizeItem(prev)}\u0000${criteria}`)}`
+  return `${BEATS_SERVER_CACHE_TAG}|hint|${lang}|${hash64(`${normalizeItem(prev)}\u0000${criteria}`)}`
 }
 
 function hash64(s: string): string {

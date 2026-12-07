@@ -1,3 +1,4 @@
+import '@/lib/i18n-messages/domains/admin'
 import * as React from 'react'
 import { createServerFn } from '@tanstack/react-start'
 import { Link, Outlet, useLoaderData, useNavigate, useParams, useRouterState, useSearch } from '@tanstack/react-router'
@@ -247,21 +248,7 @@ const backfillDegradedFn = createServerFn({ method: 'POST' })
     return mod.backfillFromDegraded(data.modules)
   })
 
-export const dashboardFn = createServerFn({ method: 'GET' }).handler(
-  async (): Promise<{ posts: PostData[]; categories: CategoryInfo[]; attachments: AttachmentPublic[] }> => {
-    const mod = await import('../../../db/index.js')
-    await mod.requireAdmin()
-    // 三个独立查询并行化（原来是串行 await，冷启动时 3× Neon HTTP 往返）
-    // 附件是辅助数据：查询失败时降级为空数组，不能拖垮整个仪表盘（文章表格必须可用）。
-    // 分类信息内部已有静态降级；文章列表是核心数据，失败则按错误抛出。
-    const [posts, categories, attachments] = await Promise.all([
-      mod.listDbPosts(true),
-      mod.listCategoryInfo(),
-      mod.listAttachmentsAdmin().catch(() => [] as AttachmentPublic[]),
-    ])
-    return { posts, categories, attachments }
-  },
-)
+import { dashboardFn } from '@/lib/admin-dashboard-fn'
 
 const getPostForEditFn = createServerFn({ method: 'GET' })
   .inputValidator((input) => z.object({ id: z.number() }).parse(input))

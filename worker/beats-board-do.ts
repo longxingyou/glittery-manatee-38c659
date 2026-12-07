@@ -7,29 +7,25 @@
  * 不写 D1/Neon：排行榜与每日统计属于游戏流量，单独用 DO 隔离额度。
  */
 
-import { sanitizeNickname } from '../src/lib/beats-rules.js'
+import { isClientId, sanitizeNickname } from '../src/lib/beats-rules.js'
+import { utcWeekKey } from '../src/lib/beats-daily.js'
+import {
+  MAX_SCORE,
+  RUN_TTL_MS,
+  clampScore,
+  isPlausibleScore,
+} from '../src/lib/beats-score.js'
 import type { DurableObjectState } from '../src/lib/server-env.js'
-
-const MAX_SCORE = 200
-/** 单局最长有效期：超过后 run 作废（防止挂机攒时间） */
-const RUN_TTL_MS = 2 * 60 * 60 * 1000
-/** 合理性上限：每秒最多 2 回合，另给 3 回合容差（预生成/规则判定会很快） */
-const MAX_TURNS_PER_SEC = 2
 
 function json(data: unknown, status = 200): Response {
   return Response.json(data, { status, headers: { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' } })
 }
 
-/** 周一（UTC）作为周键，例如 2026-12-07 */
-export function weekKey(d = new Date()): string {
-  const date = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()))
-  const day = date.getUTCDay() || 7
-  date.setUTCDate(date.getUTCDate() - day + 1)
-  return date.toISOString().slice(0, 10)
-}
+/** 周一（UTC）作为周键，例如 2026-12-07；与每日挑战共用同一实现 */
+export const weekKey = utcWeekKey
 
 function validClient(raw: unknown): string | null {
-  return typeof raw === 'string' && /^[A-Za-z0-9_-]{6,40}$/.test(raw) ? raw : null
+  return isClientId(raw) ? raw : null
 }
 
 interface ScoreRow {
@@ -127,9 +123,7 @@ export class BeatsBoardDO {
       const runId = typeof body.runId === 'string' ? body.runId.slice(0, 80) : ''
       if (!client || !runId) return json({ ok: false, error: 'run-required' }, 400)
       const player = sanitizeNickname(typeof body.player === 'string' ? body.player : '', 'Anonymous', 24)
-      const score = typeof body.score === 'number' && Number.isFinite(body.score)
-        ? Math.max(0, Math.min(MAX_SCORE, Math.round(body.score)))
-        : -1
+      const score = clampScore(body.score)
       if (score < 0) return json({ ok: false }, 400)
 
       // 一次性消费 runId；同时拿到服务端开始时间
@@ -140,8 +134,7 @@ export class BeatsBoardDO {
       const now = Date.now()
       const elapsed = now - run.started_at
       if (elapsed > RUN_TTL_MS) return json({ ok: false, error: 'expired' }, 422)
-      const maxPlausible = Math.floor(elapsed / 1000) * MAX_TURNS_PER_SEC + 3
-      if (score > maxPlausible) return json({ ok: false, error: 'implausible' }, 422)
+      if (!isPlausibleScore(score, elapsed)) return json({ ok: false, error: 'implausible' }, 422)
 
       const rawWeek = typeof body.week === 'string' ? body.week : ''
       const week = /^\d{4}-\d{2}-\d{2}$/.test(rawWeek) ? rawWeek : weekKey()

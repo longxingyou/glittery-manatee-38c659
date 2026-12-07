@@ -14,8 +14,10 @@
     "migrate-neon-merge": "node scripts/migrate-neon-merge.mjs",
     "preview": "vite preview",
     "check:public": "node scripts/check-public-files.mjs",
+    "check:i18n": "node scripts/check-i18n.mjs",
+    "test": "vitest run",
     "split:cat": "node scripts/split-cat-model.mjs",
-    "deploy": "node scripts/split-cat-model.mjs && node scripts/build-search-index.mjs && vite build && node scripts/snapshot-pages.mjs && wrangler deploy && node scripts/check-public-files.mjs",
+    "deploy": "node scripts/split-cat-model.mjs && node scripts/check-i18n.mjs && node scripts/build-search-index.mjs && vite build && node scripts/snapshot-pages.mjs && wrangler deploy && node scripts/check-public-files.mjs",
     "cf-typegen": "wrangler types",
     "typecheck": "tsc --noEmit",
     "verify:ru": "tsx scripts/verify-ru-all.ts",
@@ -88,6 +90,7 @@
     "tailwindcss": "4.2.2",
     "typescript": "5.9.3",
     "vite": "7.3.6",
+    "vitest": "^5.1.2",
     "wrangler": "^4.131.1"
   }
 }

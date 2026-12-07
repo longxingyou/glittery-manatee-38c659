@@ -12,6 +12,13 @@
 export type Lang = 'zh' | 'en' | 'ru'
 export type Verdict = 'win' | 'lose' | 'unknown'
 
+/** 匿名客户端标识：周榜去重、runId 签发与房间玩家 id 共用同一格式 */
+export const CLIENT_ID_PATTERN = /^[A-Za-z0-9_-]{6,40}$/
+
+export function isClientId(raw: unknown): raw is string {
+  return typeof raw === 'string' && CLIENT_ID_PATTERN.test(raw)
+}
+
 /** 归一化：去首尾标点/空白、压空白、转小写（俄语大写同样处理） */
 export function normalizeItem(raw: string): string {
   return raw

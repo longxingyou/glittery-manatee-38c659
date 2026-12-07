@@ -2,6 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
 
 import { getEnv } from '../lib/server-env.js'
+import { beatsRateLimited } from '../lib/beats-guard.js'
 import { sanitizeText } from '../lib/beats-rules.js'
 import { resolveJudgeConfig } from '../lib/beats-config.js'
 import { hintCacheKey, suggestPairs } from '../lib/beats-judge.js'
@@ -30,16 +31,7 @@ export const Route = createFileRoute('/api/beats/hint')({
     handlers: {
       POST: async ({ request }) => {
         const env = getEnv()
-        const limiter = env.BEATS_JUDGE_LIMITER
-        if (limiter) {
-          const ip = request.headers.get('cf-connecting-ip') || 'unknown'
-          try {
-            const { success } = await limiter.limit({ key: ip })
-            if (!success) return json({ ok: false, error: 'rate' }, 429)
-          } catch {
-            // ignore
-          }
-        }
+        if (await beatsRateLimited(env, request)) return json({ ok: false, error: 'rate' }, 429)
 
         let body: unknown
         try {

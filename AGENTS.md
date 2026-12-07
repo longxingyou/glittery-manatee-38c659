@@ -15,6 +15,8 @@ Syntax Garden is a TanStack Start application deployed on Cloudflare Workers (`w
 - `db/`: Drizzle schema (`users` + 10 content tables) and the Neon serverless client; tables are auto-created with idempotent SQL on first use.
 - `db/d1.ts` + `db/d1-schema.sql`: X岛本地搜索索引（D1 `xdnmb-index`，FTS5 trigram）；主站只读，爬虫 Worker 读写。
 - `worker/beats-*.ts`: 小游戏「什么打败什么」的 Durable Objects（`BEATS_CACHE` 64 分片判定缓存 + 首位发现、`BEATS_BOARD` 周榜、`BEATS_ROOM` 4 位房间码实时房间，WebSocket Hibernation）。类必须从 `worker.ts` 导出。
+- `src/lib/beats-*.ts`: 小游戏共享层。`beats-words`（词包/emoji，零依赖，Worker 可直接引入）、`beats-types`、`beats-daily`、`beats-storage`、`beats-share`、`beats-version`、`beats-score`、`beats-room-types`、`beats-room-rules`、`beats-guard`；`beats-game.ts` 只是稳定 barrel。`/play/beats` 懒加载 `src/components/beats-play/`。
+- `src/lib/i18n-messages/`: 核心三语词典（`zh.ts`/`en.ts`/`ru.ts`）与按路由懒加载的 `domains/*`（admin/beats/xdnmb/ru/cabin/video）。新增域文案时在对应路由或懒加载组件顶部 `import '@/lib/i18n-messages/domains/<domain>'`，并运行 `pnpm check:i18n`。
 - `crawler/`: 独立 X岛爬虫 Worker（5 分钟 timeline 增量 + 6 小时版面枚举），部署名 `xdnmb-crawler`，与主站共享同一 D1。
 - `wrangler.jsonc` / `worker.ts`: Worker config, security headers and CSP (iframe game hosts must be added to `frame-src`).
 
@@ -27,6 +29,7 @@ Syntax Garden is a TanStack Start application deployed on Cloudflare Workers (`w
 - Use semantic CSS variables from `src/styles.css` for both themes.
 - Preserve the VS Code-inspired workbench language and compact editor chrome.
 - Validate all API input with Zod and require an authenticated `sg_auth` session for comment mutations.
+- Keep `src/lib/i18n-messages/*.ts` core lean; route-specific translations belong in `domains/*` so they do not enter the first-load bundle. `pnpm test` covers beats word pools/cache keys/score bounds; `pnpm check:i18n` enforces key parity and placeholders.
 
 ## Non-obvious Decisions
 

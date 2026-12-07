@@ -1,3 +1,4 @@
+import '@/lib/i18n-messages/domains/ru'
 import React from 'react'
 import { renderMarkdown } from '../lib/markdown'
 import { useMarkdownMath } from '../lib/use-markdown-math'

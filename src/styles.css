@@ -955,7 +955,7 @@ body:has(.outline-panel) .scroll-orb-tip { opacity: 0; visibility: hidden; point
   transition: border-color .15s, color .15s;
 }
 .admin-icon-btn:hover { color: var(--accent); border-color: var(--accent); }
-.admin-content { flex: 1; overflow-y: auto; overscroll-behavior: contain; min-height: 0; padding: 28px 32px 64px; }
+.admin-content { flex: 1; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; min-height: 0; padding: 28px 32px 64px; }
 
 .admin-dashboard { display: grid; gap: 20px; max-width: 1280px; }
 .admin-header { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; }
@@ -1145,15 +1145,15 @@ body:has(.outline-panel) .scroll-orb-tip { opacity: 0; visibility: hidden; point
 .collection-meta-form textarea:focus { border-color: var(--accent-2); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-2) 13%, transparent); }
 .collection-meta-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .collection-meta-actions .danger { color: var(--red); border-color: color-mix(in srgb, var(--red) 40%, var(--line)); }
-.collection-slug { margin-left: auto; color: var(--faint); font: 10px ui-monospace, monospace; }
+.collection-slug { margin-left: auto; max-width: 100%; overflow: hidden; color: var(--faint); font: 10px ui-monospace, monospace; text-overflow: ellipsis; white-space: nowrap; }
 .collection-members-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 20px; position: sticky; top: 0; z-index: 4; padding: 8px 0; background: var(--panel); }
-.collection-members { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 5px; }
-.collection-member { display: flex; align-items: center; gap: 8px; padding: 8px 9px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel-2); cursor: grab; }
+.collection-members { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 5px; min-width: 0; }
+.collection-member { display: flex; align-items: center; gap: 8px; padding: 8px 9px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel-2); cursor: grab; min-width: 0; max-width: 100%; }
 .collection-member:active { cursor: grabbing; }
 .collection-grip { color: var(--faint); flex: none; }
 .collection-index { color: var(--accent); font: 700 10px ui-monospace, monospace; }
 .collection-member-main { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
-.collection-member-main strong { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.collection-member-main strong { max-width: 100%; overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .collection-member-main small { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--faint); font: 10px ui-monospace, monospace; }
 .collection-member-main .badge { font-size: 9px; padding: 1px 5px; }
 .collection-member-actions { display: inline-flex; gap: 3px; flex: none; }

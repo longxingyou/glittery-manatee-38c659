@@ -12,6 +12,7 @@
 ## 密度与表格
 
 - 表格统一包在 `.table-scroll` 中；`.data-table` 最小宽度 1040px，窄屏整表横向滚动，不裁切列。
+- `.admin-content` 永远禁止横向滚动（`overflow-x: hidden`）。任何新表格都必须自带 `.table-scroll`；合集/用户等长列表的 grid/flex 子项要同时设置 `min-width: 0` 与 `text-overflow: ellipsis`，否则长中文标题会把整页顶宽。
 - 行高目标 44–58px；操作按钮 28px 高，除「编辑」外使用图标 + `title`/`aria-label`，避免文字按钮堆叠。
 - 状态使用 `.badge`，必须 `white-space: nowrap`；slug、日期、阅读时长等短字段不换行。
 - 列表页优先提供一行紧凑筛选（搜索 + 状态 + 计数），不做多层面板跳转。

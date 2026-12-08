@@ -153,7 +153,7 @@ export function BeatsAdmin() {
               <small>{day}</small>
             </div>
             {data.reports.length ? (
-              <table className="data-table">
+              <div className="table-scroll"><table className="data-table">
                 <thead>
                   <tr>
                     <th>{t('admin.beats.player')}</th>
@@ -212,7 +212,7 @@ export function BeatsAdmin() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </table></div>
             ) : (
               <p className="beats-admin-note">{t('admin.beats.emptyReports')}</p>
             )}
@@ -224,7 +224,7 @@ export function BeatsAdmin() {
               <small>{board ? t('admin.beats.week', { week: board.week }) : t('admin.beats.boardUnavailable')}</small>
             </div>
             {board?.entries.length ? (
-              <table className="data-table">
+              <div className="table-scroll"><table className="data-table">
                 <thead>
                   <tr>
                     <th>{t('admin.beats.rank')}</th>
@@ -276,7 +276,7 @@ export function BeatsAdmin() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </table></div>
             ) : (
               <p className="beats-admin-note">{t('admin.beats.emptyBoard')}</p>
             )}
@@ -313,7 +313,7 @@ export function BeatsAdmin() {
               <small>{day}</small>
             </div>
             {data.rows.length ? (
-              <table className="data-table">
+              <div className="table-scroll"><table className="data-table">
                 <thead>
                   <tr>
                     <th>{t('admin.beats.event')}</th>
@@ -332,7 +332,7 @@ export function BeatsAdmin() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </table></div>
             ) : (
               <p className="beats-admin-note">{t('admin.beats.emptyEvents')}</p>
             )}

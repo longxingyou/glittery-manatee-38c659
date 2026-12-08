@@ -380,6 +380,29 @@ export const Route = createRootRoute({
 /** 数据库降级提示：Neon 额度耗尽/不可达时固定在底部，避免让访客误判为账号问题 */
 function DbDegradedBanner() {
   const t = useT()
+  const [visible, setVisible] = useState(true)
+
+  // loader 里的降级标记可能来自一次冷启动超时；挂载后自动复核并允许手动关闭，
+  // 避免 Neon 已经恢复但横幅一直挂在页面底部。
+  useEffect(() => {
+    let alive = true
+    const check = async () => {
+      try {
+        const fresh = await publicServerFns.settingsFn()
+        if (alive && fresh.dbDegraded !== true) setVisible(false)
+      } catch { /* 复核失败：保留提示，等待下一轮 */ }
+    }
+    const timer = setTimeout(check, 4000)
+    const interval = setInterval(check, 30000)
+    return () => {
+      alive = false
+      clearTimeout(timer)
+      clearInterval(interval)
+    }
+  }, [])
+
+  if (!visible) return null
+
   return (
     <div
       role="status"
@@ -390,7 +413,10 @@ function DbDegradedBanner() {
         transform: 'translateX(-50%)',
         zIndex: 9998,
         maxWidth: 'min(92vw, 560px)',
-        padding: '10px 14px',
+        display: 'flex',
+        alignItems: 'flex-start',
+        gap: 10,
+        padding: '10px 12px 10px 14px',
         borderRadius: 8,
         border: '1px solid var(--border)',
         background: 'var(--panel)',
@@ -400,7 +426,28 @@ function DbDegradedBanner() {
         boxShadow: '0 6px 24px rgba(0,0,0,.35)',
       }}
     >
-      {t('db.degraded')}
+      <span style={{ flex: 1 }}>{t('db.degraded')}</span>
+      <button
+        type="button"
+        aria-label={t('common.close')}
+        title={t('common.close')}
+        onClick={() => setVisible(false)}
+        style={{
+          flex: 'none',
+          width: 22,
+          height: 22,
+          marginTop: -1,
+          border: 0,
+          borderRadius: 4,
+          background: 'transparent',
+          color: 'var(--muted)',
+          cursor: 'pointer',
+          fontSize: 18,
+          lineHeight: 1,
+        }}
+      >
+        ×
+      </button>
     </div>
   )
 }

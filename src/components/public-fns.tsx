@@ -182,19 +182,26 @@ export const settingsFn = createServerFn({ method: 'GET' }).handler(
     // 不再像原来那样经 getAdminStatus 查一次 settings、再经 getPublicSettings 查一次（9+9=18s）。
     const DB_TIMEOUT = 7_000
     const fallbackPublic = { siteTitle: DEFAULT_SITE_TITLE, siteDescription: DEFAULT_SITE_DESCRIPTION, customCss: '' }
-    // 任意一次 DB 读取失败都视为降级（Neon 额度耗尽/不可达），前端据此显示提示条
+    // 只有明确的数据库不可达才显示降级横幅；Neon 冷启动造成的单次超时只静默使用默认值，
+    // 避免「Neon 正常但首页弹出数据库不可用」的误报。
     let dbDegraded = false
+    const markDbDegraded = (e: unknown) => {
+      const msg = e instanceof Error ? e.message : String(e ?? '')
+      if (!/超时|timeout/i.test(msg)) dbDegraded = true
+    }
+    // 公开设置是首屏关键路径：Neon 唤醒窗口内失败时短暂等待再试一次，
+    // 避免一次冷启动超时就把站点标题/描述替换成默认值。
+    const readPublicSettings = () =>
+      mod.withDbRetry(() => mod.getPublicSettings(), { timeoutMs: 5_000, retries: 1, delayMs: 400 })
     try {
       // 第一步：当前用户（无 cookie 时零 DB，立即返回 null）
-      const me = await mod.withDbTimeout(mod.getCurrentUser(), DB_TIMEOUT, '读取登录状态').catch(() => {
-        dbDegraded = true
-        return null
-      })
+      // 登录态读取失败按未登录处理，不单独触发数据库降级提示。
+      const me = await mod.withDbTimeout(mod.getCurrentUser(), DB_TIMEOUT, '读取登录状态').catch(() => null)
 
       if (!me) {
         // 未登录：只查一次 public settings；未登录必非管理员，无需读 adminEmails
-        const pub = await mod.withDbTimeout(mod.getPublicSettings(), DB_TIMEOUT, '读取站点设置').catch(() => {
-          dbDegraded = true
+        const pub = await readPublicSettings().catch((e) => {
+          markDbDegraded(e)
           return fallbackPublic
         })
         return {
@@ -206,8 +213,8 @@ export const settingsFn = createServerFn({ method: 'GET' }).handler(
       }
 
       // 已登录：走完整 adminStatus（内部合并 env + settings 的 adminEmails，有缓存）
-      const status = await mod.withDbTimeout(mod.getAdminStatus(), DB_TIMEOUT, '读取管理员状态').catch(() => {
-        dbDegraded = true
+      const status = await mod.withDbTimeout(mod.getAdminStatus(), DB_TIMEOUT, '读取管理员状态').catch((e) => {
+        markDbDegraded(e)
         return { authed: true as const, email: me.email, isAdmin: false as const, adminConfigured: false }
       })
       if (status.isAdmin) {
@@ -217,14 +224,15 @@ export const settingsFn = createServerFn({ method: 'GET' }).handler(
         ])
         return { public: pub, admin: adm, isAdmin: true as const, adminStatus: status, dbDegraded }
       }
-      const pub = await mod.withDbTimeout(mod.getPublicSettings(), DB_TIMEOUT, '读取站点设置').catch(() => {
-        dbDegraded = true
+      const pub = await readPublicSettings().catch((e) => {
+        markDbDegraded(e)
         return fallbackPublic
       })
       return { public: pub, isAdmin: false as const, adminStatus: status, dbDegraded }
-    } catch {
+    } catch (e) {
       // 超时或 DB 不可用：返回默认值，页面照常渲染
-      return { public: fallbackPublic, isAdmin: false as const, adminStatus: null, dbDegraded: true }
+      markDbDegraded(e)
+      return { public: fallbackPublic, isAdmin: false as const, adminStatus: null, dbDegraded }
     }
   },
 )

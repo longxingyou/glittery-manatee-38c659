@@ -145,8 +145,17 @@ export const Route = createFileRoute('/api/beats')({
           return json({ ok: true, verdict: 'duplicate', reason: '', source: 'rule' })
         }
 
-        // AI 不可用：告诉前端具体是哪种失败，让玩家重试
-        return json({ ok: true, verdict: 'unknown', reason: '', source: result.source })
+        // 低置信度 / AI 不可用：保留模型给出的犹豫理由与置信度，前端才能展示
+        // 「裁判犹豫了一下：…… · 把握 N%」，而不是退化成通用的“裁判也没想好”。
+        return json({
+          ok: true,
+          verdict: 'unknown',
+          reason: result.reason,
+          emoji: result.emoji,
+          spice: result.spice,
+          confidence: result.confidence,
+          source: result.source,
+        })
       },
     },
   },

@@ -322,6 +322,23 @@ export class BeatsCacheDO {
       return json({ ok: true })
     }
 
+    // 管理员处理完举报后清除计数；只删指定日期/昵称
+    if (url.pathname === '/report-clear' && request.method === 'POST') {
+      let body: { day?: unknown; player?: unknown } = {}
+      try {
+        body = (await request.json()) as typeof body
+      } catch {
+        return json({ ok: false }, 400)
+      }
+      const day = /^\d{4}-\d{2}-\d{2}$/.test(String(body.day || ''))
+        ? String(body.day)
+        : new Date().toISOString().slice(0, 10)
+      const player = typeof body.player === 'string' ? body.player.trim().slice(0, 24) : ''
+      if (!player) return json({ ok: false }, 400)
+      sql.exec('DELETE FROM reports WHERE day = ? AND player = ?', day, player)
+      return json({ ok: true })
+    }
+
     if (url.pathname === '/stats' && request.method === 'GET') {
       const day = /^\d{4}-\d{2}-\d{2}$/.test(String(url.searchParams.get('day') || ''))
         ? String(url.searchParams.get('day'))

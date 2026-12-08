@@ -67,6 +67,12 @@ export class BeatsBoardDO {
     )
     sql.exec('CREATE INDEX IF NOT EXISTS idx_runs_started ON runs(started_at)')
     sql.exec(
+      `CREATE TABLE IF NOT EXISTS blocked (
+        player TEXT PRIMARY KEY,
+        at INTEGER NOT NULL
+      )`,
+    )
+    sql.exec(
       `CREATE TABLE IF NOT EXISTS daily (
         day TEXT NOT NULL,
         lang TEXT NOT NULL,
@@ -92,6 +98,13 @@ export class BeatsBoardDO {
     }
   }
 
+  private blockedList(): string[] {
+    const rows = this.state.storage.sql.exec('SELECT player FROM blocked ORDER BY at DESC LIMIT 100').toArray() as Array<{
+      player: string
+    }>
+    return rows.map((r) => r.player)
+  }
+
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url)
     const sql = this.state.storage.sql
@@ -101,6 +114,42 @@ export class BeatsBoardDO {
       const week = /^\d{4}-\d{2}-\d{2}$/.test(rawWeek) ? rawWeek : weekKey()
       const limit = Math.max(1, Math.min(50, Number(url.searchParams.get('limit')) || 20))
       return json({ ok: true, board: this.board(week, limit) })
+    }
+
+    // 管理员处理举报：移除本周成绩 / 封禁昵称 / 解封
+    if (url.pathname === '/moderate') {
+      if (request.method === 'GET') {
+        const week = weekKey()
+        return json({ ok: true, week, board: this.board(week, 20), blocked: this.blockedList() })
+      }
+      if (request.method === 'POST') {
+        let body: { action?: unknown; player?: unknown; week?: unknown } = {}
+        try {
+          body = (await request.json()) as typeof body
+        } catch {
+          return json({ ok: false }, 400)
+        }
+        const action = body.action
+        const player = sanitizeNickname(typeof body.player === 'string' ? body.player : '', '', 24)
+        if (!player || (action !== 'remove' && action !== 'block' && action !== 'unblock')) {
+          return json({ ok: false }, 400)
+        }
+        const rawWeek = typeof body.week === 'string' ? body.week : ''
+        const week = /^\d{4}-\d{2}-\d{2}$/.test(rawWeek) ? rawWeek : weekKey()
+        if (action === 'remove') {
+          sql.exec('DELETE FROM scores WHERE week = ? AND player = ?', week, player)
+        } else if (action === 'block') {
+          sql.exec(
+            'INSERT INTO blocked (player, at) VALUES (?, ?) ON CONFLICT(player) DO UPDATE SET at = excluded.at',
+            player,
+            Date.now(),
+          )
+          sql.exec('DELETE FROM scores WHERE player = ?', player)
+        } else {
+          sql.exec('DELETE FROM blocked WHERE player = ?', player)
+        }
+        return json({ ok: true, week, board: this.board(week, 20), blocked: this.blockedList() })
+      }
     }
 
     // 开局签发一次性 runId（服务端计时从此刻开始）
@@ -140,6 +189,8 @@ export class BeatsBoardDO {
       const player = sanitizeNickname(typeof body.player === 'string' ? body.player : '', 'Anonymous', 24)
       const score = clampScore(body.score)
       if (score < 0) return json({ ok: false }, 400)
+      const blocked = sql.exec('SELECT 1 FROM blocked WHERE player = ?', player).toArray().length > 0
+      if (blocked) return json({ ok: false, error: 'blocked' }, 422)
 
       // 一次性消费 runId；同时拿到服务端开始时间
       const run = sql

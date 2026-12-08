@@ -49,6 +49,7 @@ import {
   Pencil,
   X,
   Flame,
+  Gamepad2,
   Send,
   Sparkles,
 } from 'lucide-react'
@@ -522,6 +523,7 @@ export function AdminLayout() {
           <Link to="/admin/content" className="admin-nav-item" onClick={closeOnNav}><FileText size={17} /><span>{t('admin.nav.content')}</span></Link>
           <Link to="/admin/network" className="admin-nav-item" onClick={closeOnNav}><Globe size={17} /><span>{t('admin.nav.network')}</span></Link>
           <Link to="/admin/traffic" className="admin-nav-item" onClick={closeOnNav}><Activity size={17} /><span>{t('admin.nav.traffic')}</span></Link>
+          <Link to="/admin/beats" className="admin-nav-item" onClick={closeOnNav}><Gamepad2 size={17} /><span>{t('admin.nav.beats')}</span></Link>
           <Link to="/admin/xdnmb" className="admin-nav-item" onClick={closeOnNav}><Flame size={17} /><span>{t('admin.nav.xdnmb')}</span></Link>
           <Link to="/admin/study" className="admin-nav-item" onClick={closeOnNav}><BookOpen size={17} /><span>{t('admin.nav.study')}</span></Link>
           <Link to="/admin/settings" className="admin-nav-item" onClick={closeOnNav}><SettingsIcon size={17} /><span>{t('admin.nav.settings')}</span></Link>

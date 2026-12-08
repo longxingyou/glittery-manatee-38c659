@@ -33,6 +33,7 @@ const FeedbackManager = React.lazy(() => import('./components/ui/card').then((m)
 const SiteContentEditor = React.lazy(() => import('./components/ui/card').then((m) => ({ default: m.SiteContentEditor })))
 const NetworkTools = React.lazy(() => import('./components/network-tools').then((m) => ({ default: m.NetworkTools })))
 const TrafficMonitor = React.lazy(() => import('./components/traffic-monitor').then((m) => ({ default: m.TrafficMonitor })))
+const BeatsAdmin = React.lazy(() => import('./components/beats-admin').then((m) => ({ default: m.BeatsAdmin })))
 const RussianToolkit = React.lazy(() => import('./components/russian-toolkit').then((m) => ({ default: m.RussianToolkit })))
 // 弱网下动态 chunk 偶发请求失败时，React.lazy 会永久停在 fallback（页面变成死的加载中）。
 // 周期表是体积最大的独立 chunk，最容易中招，这里失败后重试两次再放弃。
@@ -175,6 +176,11 @@ export const getRouter = async () => {
     path: 'traffic',
     getParentRoute: () => adminRoute,
     component: wrap(TrafficMonitor as unknown as AnyLazy),
+  })
+  const adminBeatsRoute = createRoute({
+    path: 'beats',
+    getParentRoute: () => adminRoute,
+    component: wrap(BeatsAdmin as unknown as AnyLazy),
   })
   const adminXdnmbRoute = createRoute({
     path: 'xdnmb',
@@ -424,6 +430,7 @@ export const getRouter = async () => {
     adminContentRoute,
     adminNetworkRoute,
     adminTrafficRoute,
+    adminBeatsRoute,
     adminXdnmbRoute,
     adminStudyRoute,
     adminCabinRoute,

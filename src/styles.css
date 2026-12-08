@@ -2265,6 +2265,18 @@ button.title-command:hover { color: var(--text); border-color: var(--accent-2); 
   flex: none; display: flex; justify-content: flex-end;
   padding: 12px 16px; border-top: 1px solid var(--line);
 }
+/* 后台：小游戏举报与周榜 */
+.beats-admin-day { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
+.beats-admin-day input {
+  height: 30px; padding: 0 8px; border: 1px solid var(--line); border-radius: 4px;
+  background: var(--panel-2); color: var(--text); font-size: 12px;
+}
+.beats-admin-note { margin: 0; padding: 2px 0; color: var(--faint); font-size: 11.5px; line-height: 1.6; }
+.beats-admin-tag {
+  margin-left: 6px; padding: 1px 6px; border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--red) 45%, var(--line));
+  color: var(--red); font-size: 10px; font-weight: 500; white-space: nowrap;
+}
 .beats-codex { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
 .beats-codex-item { display: flex; gap: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); }
 .beats-codex-emoji { flex: none; font-size: 22px; line-height: 1.2; }

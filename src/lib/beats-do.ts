@@ -183,6 +183,72 @@ export async function boardSubmit(
   }
 }
 
+export interface BoardModeration {
+  board: BoardData
+  blocked: string[]
+}
+
+/** 管理员操作：移除本周成绩 / 封禁昵称 / 解封 */
+export async function boardModerate(
+  env: Partial<ServerEnv>,
+  input: { action: 'remove' | 'block' | 'unblock'; player: string; week?: string },
+): Promise<BoardModeration | null> {
+  const stub = boardStub(env)
+  if (!stub) return null
+  try {
+    const res = await stub.fetch('https://beats-do/moderate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    })
+    const data = await jsonOf<{ ok?: boolean; board?: BoardData; blocked?: string[] }>(res)
+    if (!data?.ok || !data.board) return null
+    return {
+      board: data.board,
+      blocked: Array.isArray(data.blocked) ? data.blocked.filter((v): v is string => typeof v === 'string') : [],
+    }
+  } catch {
+    return null
+  }
+}
+
+/** 已封禁昵称列表 */
+export async function boardBlocked(env: Partial<ServerEnv>): Promise<string[]> {
+  const stub = boardStub(env)
+  if (!stub) return []
+  try {
+    const data = await jsonOf<{ ok?: boolean; blocked?: string[] }>(
+      await stub.fetch('https://beats-do/moderate'),
+    )
+    return data?.ok && Array.isArray(data.blocked)
+      ? data.blocked.filter((v): v is string => typeof v === 'string')
+      : []
+  } catch {
+    return []
+  }
+}
+
+/** 清除某天某昵称的举报计数（判定缓存 analytics 实例） */
+export async function clearBeatReports(
+  env: Partial<ServerEnv>,
+  day: string,
+  player: string,
+): Promise<boolean> {
+  const stub = analyticsStub(env)
+  if (!stub) return false
+  try {
+    const res = await stub.fetch('https://beats-do/report-clear', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ day, player }),
+    })
+    const data = await jsonOf<{ ok?: boolean }>(res)
+    return Boolean(data?.ok)
+  } catch {
+    return false
+  }
+}
+
 /** 开局签发一次性 runId；DO 不可用时返回 null，本局不计榜 */
 export async function boardStartRun(
   env: Partial<ServerEnv>,

@@ -8,7 +8,12 @@
  * 纯函数，客户端可用，也方便单测。
  */
 
-export type GradeTier = 'flop' | 'start' | 'warm' | 'solid' | 'sharp' | 'wild' | 'legend' | 'myth'
+export type GradeTier =
+  | 'flop' | 'start' | 'warm' | 'solid' | 'sharp'
+  | 'wild' | 'legend' | 'myth' | 'transcendent' | 'cosmic'
+
+/** 辅助扣分权重：反悔 > 提示 > 裁判犹豫重试 */
+export const ASSIST_WEIGHTS = { undo: 3, hint: 2, retry: 1 } as const
 
 export interface RunAssists {
   /** 本局用掉的提示次数 */
@@ -37,6 +42,8 @@ export interface RunGrade {
 
 /** 从高到低匹配，第一个满足 min 的档位生效 */
 const TIERS: Array<{ tier: GradeTier; min: number }> = [
+  { tier: 'cosmic', min: 45 },
+  { tier: 'transcendent', min: 36 },
   { tier: 'myth', min: 28 },
   { tier: 'legend', min: 21 },
   { tier: 'wild', min: 15 },
@@ -68,7 +75,10 @@ export function gradeRun(score: number, assists: RunAssists = {}, seed = ''): Ru
   const hints = count(assists.hints)
   const undos = count(assists.undos)
   const retries = count(assists.retries)
-  const penalty = hints + undos + retries
+  const penalty =
+    hints * ASSIST_WEIGHTS.hint +
+    undos * ASSIST_WEIGHTS.undo +
+    retries * ASSIST_WEIGHTS.retry
   const effectiveScore = Math.max(0, safeScore - penalty)
 
   const matched = TIERS.find((entry) => effectiveScore >= entry.min) ?? TIERS[TIERS.length - 1]!

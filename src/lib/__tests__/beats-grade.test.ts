@@ -16,27 +16,49 @@ describe('单局评价分级', () => {
     expect(gradeRun(36).tier).toBe('transcendent')
     expect(gradeRun(44).tier).toBe('transcendent')
     expect(gradeRun(45).tier).toBe('cosmic')
+    expect(gradeRun(54).tier).toBe('cosmic')
+    expect(gradeRun(55).tier).toBe('singularity')
   })
 
   it('扣分权重严格满足 反悔 > 提示 > 裁判重试', () => {
-    const base = gradeRun(10)
-    const retry = gradeRun(10, { retries: 1 })
-    const hint = gradeRun(10, { hints: 1 })
-    const undo = gradeRun(10, { undos: 1 })
-    expect(base.effectiveScore).toBe(10)
-    expect(retry.effectiveScore).toBe(9)
-    expect(hint.effectiveScore).toBe(8)
-    expect(undo.effectiveScore).toBe(7)
+    const base = gradeRun(20)
+    const retry = gradeRun(20, { retries: 1 })
+    const hint = gradeRun(20, { hints: 1 })
+    const undo = gradeRun(20, { undos: 1 })
+    expect(base.effectiveScore).toBe(20)
+    expect(retry.effectiveScore).toBe(19)
+    expect(hint.effectiveScore).toBe(18)
+    expect(undo.effectiveScore).toBe(17)
     expect(undo.penalty).toBeGreaterThan(hint.penalty)
     expect(hint.penalty).toBeGreaterThan(retry.penalty)
   })
 
-  it('提示/反悔/犹豫会按权重折算有效分与含金量', () => {
-    const grade = gradeRun(10, { hints: 2, undos: 1, retries: 1 })
-    expect(grade.penalty).toBe(8)
-    expect(grade.effectiveScore).toBe(2)
-    expect(grade.tier).toBe('start')
-    expect(grade.purity).toBe(20)
+  it('按原始分加权：分数越高，同一辅助损失的点数越多', () => {
+    const low = gradeRun(10, { hints: 1 })
+    const high = gradeRun(40, { hints: 1 })
+    expect(low.effectiveScore).toBe(9)
+    expect(high.effectiveScore).toBe(36)
+    expect(high.penalty).toBeGreaterThan(low.penalty)
+    expect(high.purity).toBe(90)
+  })
+
+  it('多次辅助逐次相乘，次数越多损失越大', () => {
+    const one = gradeRun(40, { hints: 1 })
+    const two = gradeRun(40, { hints: 2 })
+    const three = gradeRun(40, { hints: 3 })
+    expect(one.purity).toBe(90)
+    expect(two.purity).toBe(80)
+    expect(three.purity).toBe(73)
+    expect(one.penalty).toBeLessThan(two.penalty)
+    expect(two.penalty).toBeLessThan(three.penalty)
+  })
+
+  it('提示/反悔/犹豫混合时折算有效分与含金量', () => {
+    const grade = gradeRun(20, { hints: 2, undos: 1, retries: 1 })
+    expect(grade.effectiveScore).toBe(13)
+    expect(grade.penalty).toBe(7)
+    expect(grade.tier).toBe('sharp')
+    expect(grade.purity).toBe(65)
   })
 
   it('有效分不会低于 0，含金量不会低于 0', () => {

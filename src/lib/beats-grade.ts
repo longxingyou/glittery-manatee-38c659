@@ -5,15 +5,22 @@
  * 现在有提示、练习撤销和低置信度免费重试，评价需要把辅助也算进去，
  * 否则「用了三次提示打到 8 连」会被夸成纯手打。
  *
+ * 分值按比例折算而不是固定扣点：无辅助 100% 保留，用一次辅助只损失一成左右，
+ * 连用多次则逐次相乘、越用越贵。这样零道具的硬核玩家天然占优，
+ * 偶尔用一次道具的轻量玩家也不会被一刀砍掉整档。
+ *
  * 纯函数，客户端可用，也方便单测。
  */
 
 export type GradeTier =
   | 'flop' | 'start' | 'warm' | 'solid' | 'sharp'
-  | 'wild' | 'legend' | 'myth' | 'transcendent' | 'cosmic'
+  | 'wild' | 'legend' | 'myth' | 'transcendent' | 'cosmic' | 'singularity'
 
-/** 辅助扣分权重：反悔 > 提示 > 裁判犹豫重试 */
-export const ASSIST_WEIGHTS = { undo: 3, hint: 2, retry: 1 } as const
+/**
+ * 每种辅助的分数保留系数（每次使用后剩下的比例）。
+ * 反悔 85% < 提示 90% < 裁判犹豫重试 95%：反悔扣得最重，重试最轻。
+ */
+export const ASSIST_RETENTION = { undo: 0.85, hint: 0.9, retry: 0.95 } as const
 
 export interface RunAssists {
   /** 本局用掉的提示次数 */
@@ -32,9 +39,9 @@ export interface RunGrade {
   captionKey: string
   /** 扣掉辅助后的有效连击，最低 0 */
   effectiveScore: number
-  /** 含金量 0–100 */
+  /** 含金量 0–100（= 有效分占原始分的比例） */
   purity: number
-  /** 扣分点数 = 提示 + 反悔 + 犹豫重试 */
+  /** 相对原始连击实际损失的点数 */
   penalty: number
   /** 同档内的文案变体 1–3 */
   variant: number
@@ -42,6 +49,7 @@ export interface RunGrade {
 
 /** 从高到低匹配，第一个满足 min 的档位生效 */
 const TIERS: Array<{ tier: GradeTier; min: number }> = [
+  { tier: 'singularity', min: 55 },
   { tier: 'cosmic', min: 45 },
   { tier: 'transcendent', min: 36 },
   { tier: 'myth', min: 28 },
@@ -75,11 +83,13 @@ export function gradeRun(score: number, assists: RunAssists = {}, seed = ''): Ru
   const hints = count(assists.hints)
   const undos = count(assists.undos)
   const retries = count(assists.retries)
-  const penalty =
-    hints * ASSIST_WEIGHTS.hint +
-    undos * ASSIST_WEIGHTS.undo +
-    retries * ASSIST_WEIGHTS.retry
-  const effectiveScore = Math.max(0, safeScore - penalty)
+  // 逐次相乘：每多用一个道具都在上一次的基础上再打折，堆得越多损失越陡
+  const retention =
+    Math.pow(ASSIST_RETENTION.undo, undos) *
+    Math.pow(ASSIST_RETENTION.hint, hints) *
+    Math.pow(ASSIST_RETENTION.retry, retries)
+  const effectiveScore = Math.max(0, Math.floor(safeScore * retention + 1e-9))
+  const penalty = safeScore - effectiveScore
 
   const matched = TIERS.find((entry) => effectiveScore >= entry.min) ?? TIERS[TIERS.length - 1]!
   const variant = ((hash32(`${seed}|${safeScore}|${penalty}`) % CAPTION_VARIANTS) + 1) as 1 | 2 | 3

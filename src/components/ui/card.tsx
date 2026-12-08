@@ -7,8 +7,13 @@ import {
   BadgeCheck,
   Bold,
   BookOpen,
+  ChevronDown,
+  ChevronRight,
   CirclePlus,
   Code2,
+  ExternalLink,
+  Languages,
+  Link2,
   Eye,
   FileDown,
   FileText,
@@ -502,6 +507,29 @@ export function AdminLayout() {
   // 不能直接读 window.location.pathname：workerd 无 location 全局，
   // SSR 会回退成 'dashboard'，客户端首帧却是真实路径 → React #418 水合不匹配
   const pathname = useRouterState({ select: (s) => s.location.pathname })
+  // 面包屑用可读标签，不直接暴露 /posts、/settings 等原始路径
+  const currentCrumb = React.useMemo(() => {
+    const rest = pathname.replace(/^\/admin\/?/, '')
+    if (!rest) return t('admin.nav.posts')
+    if (rest === 'posts') return t('admin.nav.posts')
+    if (rest === 'posts/new') return t('admin.nav.new')
+    if (rest.startsWith('posts/')) return t('admin.crumb.edit')
+    const labels: Record<string, string> = {
+      categories: 'admin.nav.categories',
+      collections: 'admin.nav.collections',
+      users: 'admin.nav.users',
+      feedback: 'admin.nav.feedback',
+      content: 'admin.nav.content',
+      network: 'admin.nav.network',
+      traffic: 'admin.nav.traffic',
+      beats: 'admin.nav.beats',
+      xdnmb: 'admin.nav.xdnmb',
+      study: 'admin.nav.study',
+      settings: 'admin.nav.settings',
+      cabin: 'admin.nav.cabin',
+    }
+    return labels[rest] ? t(labels[rest]) : rest
+  }, [pathname, t])
 
   return (
     <div className="admin-shell">
@@ -513,22 +541,34 @@ export function AdminLayout() {
           <small className="admin-subtitle">{t('admin.subtitle')}</small>
         </div>
         <nav className="admin-nav">
-          <Link to="/admin/posts" className="admin-nav-item" onClick={closeOnNav}><LayoutDashboard size={17} /><span>{t('admin.nav.posts')}</span></Link>
-          <Link to="/admin/posts/new" className="admin-nav-item" onClick={closeOnNav}><Newspaper size={17} /><span>{t('admin.nav.new')}</span></Link>
-          <Link to="/admin/categories" className="admin-nav-item" onClick={closeOnNav}><FolderTree size={17} /><span>{t('admin.nav.categories')}</span></Link>
-          <Link to="/admin/collections" className="admin-nav-item" onClick={closeOnNav}><Layers size={17} /><span>{t('admin.nav.collections')}</span></Link>
-          <Link to="/admin/cabin" className="admin-nav-item" onClick={closeOnNav}><Sparkles size={17} /><span>{t('admin.nav.cabin')}</span></Link>
-          <Link to="/admin/users" className="admin-nav-item" onClick={closeOnNav}><Users size={17} /><span>{t('admin.nav.users')}</span></Link>
-          <Link to="/admin/feedback" className="admin-nav-item" onClick={closeOnNav}><Inbox size={17} /><span>{t('admin.nav.feedback')}</span></Link>
-          <Link to="/admin/content" className="admin-nav-item" onClick={closeOnNav}><FileText size={17} /><span>{t('admin.nav.content')}</span></Link>
-          <Link to="/admin/network" className="admin-nav-item" onClick={closeOnNav}><Globe size={17} /><span>{t('admin.nav.network')}</span></Link>
-          <Link to="/admin/traffic" className="admin-nav-item" onClick={closeOnNav}><Activity size={17} /><span>{t('admin.nav.traffic')}</span></Link>
-          <Link to="/admin/beats" className="admin-nav-item" onClick={closeOnNav}><Gamepad2 size={17} /><span>{t('admin.nav.beats')}</span></Link>
-          <Link to="/admin/xdnmb" className="admin-nav-item" onClick={closeOnNav}><Flame size={17} /><span>{t('admin.nav.xdnmb')}</span></Link>
-          <Link to="/admin/study" className="admin-nav-item" onClick={closeOnNav}><BookOpen size={17} /><span>{t('admin.nav.study')}</span></Link>
-          <Link to="/admin/settings" className="admin-nav-item" onClick={closeOnNav}><SettingsIcon size={17} /><span>{t('admin.nav.settings')}</span></Link>
-          <a className="admin-nav-item" href="/" target="_blank" rel="noreferrer"><Home size={17} /><span>{t('admin.nav.site')}</span></a>
-          <a className="admin-nav-item" href="/rss.xml" target="_blank" rel="noreferrer"><FileDown size={17} /><span>{t('admin.nav.rss')}</span></a>
+          <div className="admin-nav-group">
+            <span className="admin-nav-label">{t('admin.group.content')}</span>
+            <Link to="/admin/posts" className="admin-nav-item" onClick={closeOnNav}><LayoutDashboard size={17} /><span>{t('admin.nav.posts')}</span></Link>
+            <Link to="/admin/posts/new" className="admin-nav-item" onClick={closeOnNav}><Newspaper size={17} /><span>{t('admin.nav.new')}</span></Link>
+            <Link to="/admin/categories" className="admin-nav-item" onClick={closeOnNav}><FolderTree size={17} /><span>{t('admin.nav.categories')}</span></Link>
+            <Link to="/admin/collections" className="admin-nav-item" onClick={closeOnNav}><Layers size={17} /><span>{t('admin.nav.collections')}</span></Link>
+            <Link to="/admin/content" className="admin-nav-item" onClick={closeOnNav}><FileText size={17} /><span>{t('admin.nav.content')}</span></Link>
+          </div>
+          <div className="admin-nav-group">
+            <span className="admin-nav-label">{t('admin.group.users')}</span>
+            <Link to="/admin/users" className="admin-nav-item" onClick={closeOnNav}><Users size={17} /><span>{t('admin.nav.users')}</span></Link>
+            <Link to="/admin/feedback" className="admin-nav-item" onClick={closeOnNav}><Inbox size={17} /><span>{t('admin.nav.feedback')}</span></Link>
+          </div>
+          <div className="admin-nav-group">
+            <span className="admin-nav-label">{t('admin.group.tools')}</span>
+            <Link to="/admin/traffic" className="admin-nav-item" onClick={closeOnNav}><Activity size={17} /><span>{t('admin.nav.traffic')}</span></Link>
+            <Link to="/admin/network" className="admin-nav-item" onClick={closeOnNav}><Globe size={17} /><span>{t('admin.nav.network')}</span></Link>
+            <Link to="/admin/beats" className="admin-nav-item" onClick={closeOnNav}><Gamepad2 size={17} /><span>{t('admin.nav.beats')}</span></Link>
+            <Link to="/admin/xdnmb" className="admin-nav-item" onClick={closeOnNav}><Flame size={17} /><span>{t('admin.nav.xdnmb')}</span></Link>
+            <Link to="/admin/study" className="admin-nav-item" onClick={closeOnNav}><BookOpen size={17} /><span>{t('admin.nav.study')}</span></Link>
+            <Link to="/admin/cabin" className="admin-nav-item" onClick={closeOnNav}><Sparkles size={17} /><span>{t('admin.nav.cabin')}</span></Link>
+          </div>
+          <div className="admin-nav-group">
+            <span className="admin-nav-label">{t('admin.group.site')}</span>
+            <Link to="/admin/settings" className="admin-nav-item" onClick={closeOnNav}><SettingsIcon size={17} /><span>{t('admin.nav.settings')}</span></Link>
+            <a className="admin-nav-item" href="/" target="_blank" rel="noreferrer"><Home size={17} /><span>{t('admin.nav.site')}</span></a>
+            <a className="admin-nav-item" href="/rss.xml" target="_blank" rel="noreferrer"><FileDown size={17} /><span>{t('admin.nav.rss')}</span></a>
+          </div>
         </nav>
         <div className="admin-side-foot">
           <div className="mini-user">
@@ -550,11 +590,13 @@ export function AdminLayout() {
           <button className="admin-menu-toggle" onClick={() => setSideOpen((v) => !v)} aria-label={t('admin.toggle.aria')} aria-expanded={sideOpen} title={t('admin.toggle.title')}>
             {sideOpen ? <X size={18} /> : <Menu size={18} />}
           </button>
-          <div className="crumbs"><span>~/admin</span><span>/</span><b>{pathname.replace('/admin', '') || 'dashboard'}</b></div>
+          <div className="crumbs"><span>~/admin</span><span>/</span><b>{currentCrumb}</b></div>
           <div className="admin-topbar-actions">
             <LangSwitch compact className="admin-icon-btn" />
             <ThemeToggle className="admin-icon-btn" />
-            <Link to="/admin/posts/new" className="primary-button small"><CirclePlus size={14} />{t('admin.new.post')}</Link>
+            <a className="admin-icon-btn" href="/" target="_blank" rel="noreferrer" title={t('admin.nav.site')} aria-label={t('admin.nav.site')}>
+              <ExternalLink size={15} />
+            </a>
           </div>
         </header>
         <div className="admin-content">
@@ -569,9 +611,12 @@ export function AdminLayout() {
 // 降级库状态条：Neon 额度耗尽时后台仍可读写，恢复后一键回灌
 // =================================================================
 function DegradedDbPanel({ onChanged }: { onChanged?: () => void }) {
+  const t = useT()
   const [st, setSt] = React.useState<DegradedStatusView | null>(null)
   const [busy, setBusy] = React.useState('')
   const [msg, setMsg] = React.useState('')
+  // 默认折叠：Neon 正常时只占一条状态栏，需要运维时再展开
+  const [expanded, setExpanded] = React.useState(false)
 
   const refresh = React.useCallback(async () => {
     try {
@@ -622,19 +667,30 @@ function DegradedDbPanel({ onChanged }: { onChanged?: () => void }) {
   ]
 
   return (
-    <div className="degraded-bar">
+    <div className={`degraded-bar${expanded ? '' : ' collapsed'}`}>
       <div className="degraded-head">
         <div>
           <strong>数据库降级</strong>
-          <span className="degraded-sub">Neon 额度耗尽时，后台读写落到 VPS 降级库；恢复后手动回灌。</span>
+          {expanded && <span className="degraded-sub">Neon 额度耗尽时，后台读写落到 VPS 降级库；恢复后手动回灌。</span>}
         </div>
         <div className="degraded-pills">
           <span className={`degraded-pill ${st?.neonOk ? 'ok' : 'bad'}`}>Neon {st?.neonOk ? '可用' : '不可用'}</span>
           <span className={`degraded-pill ${st?.degradedOk ? 'ok' : 'bad'}`}>降级库 {st?.configured ? (st.degradedOk ? '可用' : '不可达') : '未配置'}</span>
           <span className={`degraded-pill ${st?.active ? 'warn' : 'ok'}`}>当前 {st?.active ? '降级库' : 'Neon'}</span>
+          <button
+            type="button"
+            className="ghost-button small degraded-toggle"
+            onClick={() => setExpanded((v) => !v)}
+            aria-expanded={expanded}
+            title={t(expanded ? 'admin.degraded.collapse' : 'admin.degraded.expand')}
+          >
+            {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+            {t(expanded ? 'admin.degraded.collapse' : 'admin.degraded.expand')}
+          </button>
         </div>
       </div>
 
+      {expanded && (<>
       <div className="degraded-modes">
         <button type="button" className={`ghost-button small${st?.forced === 'auto' ? ' active' : ''}`} disabled={!!busy} onClick={() => void setMode('auto')}>自动切换</button>
         <button type="button" className={`ghost-button small${st?.forced === 'degraded' ? ' active' : ''}`} disabled={!!busy || !st?.configured} onClick={() => void setMode('degraded')}>强制降级库</button>
@@ -681,6 +737,7 @@ function DegradedDbPanel({ onChanged }: { onChanged?: () => void }) {
         {msg && <span className="degraded-msg">{msg}</span>}
         <button type="button" className="ghost-button small" disabled={!!busy} onClick={() => void refresh()}>刷新状态</button>
       </div>
+      </>)}
     </div>
   )
 }
@@ -698,6 +755,8 @@ export function AdminDashboard() {
   const [error, setError] = React.useState('')
   const [deleting, setDeleting] = React.useState<number | null>(null)
   const [confirmDelete, setConfirmDelete] = React.useState<number | null>(null)
+  const [query, setQuery] = React.useState('')
+  const [statusFilter, setStatusFilter] = React.useState<'all' | 'draft' | 'published'>('all')
   const load = React.useCallback(async () => {
     setLoading(true); setError('')
     try { setData(await dashboardFn()) } catch (e) { setError(e instanceof Error ? e.message : t('admin.load.fail')) }
@@ -709,10 +768,20 @@ export function AdminDashboard() {
 
   // 翻译组聚组：组键 = translationKey || slug（savePost 保存时会自动把锚点文章补进同一组）。
   // 组内按语言序（中文原文优先）排列：代表行在前，其余语言版本缩进跟随，同组版本相邻便于管理。
+  const filteredPosts = React.useMemo(() => {
+    if (!data) return []
+    const q = query.trim().toLowerCase()
+    return data.posts.filter((p) => {
+      if (statusFilter !== 'all' && p.status !== statusFilter) return false
+      if (!q) return true
+      return p.title.toLowerCase().includes(q) || p.slug.toLowerCase().includes(q)
+    })
+  }, [data, query, statusFilter])
+
   const groupedRows = React.useMemo(() => {
     if (!data) return []
     const groups = new Map<string, PostData[]>()
-    for (const p of data.posts) {
+    for (const p of filteredPosts) {
       const key = p.translationKey || p.slug
       const arr = groups.get(key)
       if (arr) arr.push(p)
@@ -727,7 +796,7 @@ export function AdminDashboard() {
       .sort((a, b) => b[0]!.date.localeCompare(a[0]!.date))
       .forEach((members) => members.forEach((post, i) => ordered.push({ post, depth: i === 0 ? 0 : 1 })))
     return ordered
-  }, [data])
+  }, [data, filteredPosts])
 
   const remove = async (id: number) => {
     setDeleting(id)
@@ -768,23 +837,38 @@ export function AdminDashboard() {
       )}
       {data && (
         <div className="panel">
-          <div className="panel-head"><h3>{t('admin.dash.list.title')} <small>{t('admin.dash.list.note')}</small></h3></div>
+          <div className="panel-head"><h3>{t('admin.dash.list.title')}</h3></div>
+          <div className="admin-table-tools">
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t('admin.dash.filter.ph')}
+              aria-label={t('admin.dash.filter.ph')}
+            />
+            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)} aria-label={t('admin.dash.filter.all')}>
+              <option value="all">{t('admin.dash.filter.all')}</option>
+              <option value="draft">{t('admin.status.draft')}</option>
+              <option value="published">{t('admin.status.published')}</option>
+            </select>
+            <span className="admin-table-count">{t('admin.dash.filter.count', { n: groupedRows.length, total: data.posts.length })}</span>
+          </div>
+          <div className="table-scroll">
           <table className="data-table">
             <thead>
               <tr>
-                <th style={{ width: 60 }}>{t('admin.th.id')}</th>
+                <th style={{ width: 48 }}>{t('admin.th.id')}</th>
                 <th>{t('admin.th.title')}</th>
-                <th style={{ width: 180 }}>{t('admin.th.slug')}</th>
-                <th style={{ width: 120 }}>{t('admin.th.date')}</th>
-                <th style={{ width: 120 }}>{t('admin.th.status')}</th>
-                <th style={{ width: 200 }}>{t('admin.th.cats')}</th>
-                <th style={{ width: 170 }}>{t('admin.th.read')}</th>
-                <th style={{ width: 150 }}>{t('admin.th.actions')}</th>
+                <th style={{ width: 150 }}>{t('admin.th.slug')}</th>
+                <th style={{ width: 104 }}>{t('admin.th.date')}</th>
+                <th style={{ width: 104 }}>{t('admin.th.status')}</th>
+                <th style={{ width: 160 }}>{t('admin.th.cats')}</th>
+                <th style={{ width: 80 }}>{t('admin.th.read')}</th>
+                <th style={{ width: 190 }}>{t('admin.th.actions')}</th>
               </tr>
             </thead>
             <tbody>
               {groupedRows.length === 0 && (
-                <tr><td colSpan={8} className="empty-row">{t('admin.dash.empty')}</td></tr>
+                <tr><td colSpan={8} className="empty-row">{data.posts.length === 0 ? t('admin.dash.empty') : t('admin.dash.filter.empty')}</td></tr>
               )}
               {groupedRows.map(({ post, depth }) => (
                 <tr key={post.id} className={depth ? 'trans-sub' : undefined}>
@@ -796,7 +880,7 @@ export function AdminDashboard() {
                     {post.translationKey && <span className="badge badge-blue" style={{ marginLeft: 6 }} title={t('admin.dash.trans.tip', { key: post.translationKey })}>↔ {t('admin.dash.trans.badge')}</span>}
                     <div className="row-sub">{t('admin.dash.updated')}{post.updatedAt ? new Date(post.updatedAt).toLocaleString(dateLocale) : '—'}</div>
                   </td>
-                  <td className="mono small">/{post.slug}</td>
+                  <td className="mono small" title={`/${post.slug}`}>/{post.slug}</td>
                   <td className="mono small">{post.date}</td>
                   <td><span className={post.status === 'published' ? 'badge badge-green' : 'badge badge-yellow'}>
                     {post.status === 'published' ? t('admin.status.published') : t('admin.status.draft')}
@@ -811,19 +895,21 @@ export function AdminDashboard() {
                   <td className="small muted">{t('admin.dash.minutes', { n: estimateReadingTime(post.content) })}</td>
                   <td>
                     <div className="row-actions">
-                      <Link to="/admin/posts/$id" params={{ id: String(post.id) }} className="row-action primary">{t('admin.act.edit')}</Link>
+                      <Link to="/admin/posts/$id" params={{ id: String(post.id) }} className="row-action primary" title={t('admin.act.edit')} aria-label={t('admin.act.edit')}><Pencil size={13} />{t('admin.act.edit')}</Link>
                       {(() => {
                         // 组内语言不足三种时提供「译本」入口，缺哪些语言在编辑器里补齐
                         const key = post.translationKey || post.slug
                         const langs = new Set(data.posts.filter((q) => (q.translationKey || q.slug) === key).map((q) => q.language))
                         return langs.size < 3 ? (
                           <button
-                            className="row-action"
+                            className="row-action icon"
+                            title={t('admin.act.translate')}
+                            aria-label={t('admin.act.translate')}
                             onClick={() => navigate({ to: '/admin/posts/new', search: { translate: String(post.id) } })}
-                          >{t('admin.act.translate')}</button>
+                          ><Languages size={14} /></button>
                         ) : null
                       })()}
-                      <a className="row-action" target="_blank" rel="noreferrer" href={`/posts/${encodeURIComponent(post.slug)}?preview=1`}>{t('admin.act.preview')}</a>
+                      <a className="row-action icon" target="_blank" rel="noreferrer" title={t('admin.act.preview')} aria-label={t('admin.act.preview')} href={`/posts/${encodeURIComponent(post.slug)}?preview=1`}><Eye size={14} /></a>
                       {confirmDelete === post.id ? (
                         <>
                           <button className="row-action danger" disabled={deleting === post.id} onClick={() => void remove(post.id!)}>
@@ -832,7 +918,7 @@ export function AdminDashboard() {
                           <button className="row-action" onClick={() => setConfirmDelete(null)}>{t('admin.act.cancel')}</button>
                         </>
                       ) : (
-                        <button className="row-action danger" onClick={() => setConfirmDelete(post.id!)}>{t('admin.act.delete')}</button>
+                        <button className="row-action icon danger" title={t('admin.act.delete')} aria-label={t('admin.act.delete')} onClick={() => setConfirmDelete(post.id!)}><Trash2 size={14} /></button>
                       )}
                     </div>
                   </td>
@@ -840,6 +926,7 @@ export function AdminDashboard() {
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
     </div>
@@ -951,13 +1038,14 @@ export function CategoryManager() {
           <h3 className="panel-title">{t('admin.cat.all')} {loading ? `（${t('admin.busy.loading')}）` : t('admin.cat.count', { n: list.length })}</h3>
           {loading ? <div className="skeleton-list" /> : (
             <ul className="category-list">
+              {list.length === 0 && <li className="admin-empty">{t('admin.cat.empty')}</li>}
               {list.map((c) => (
                 <li key={`${c.id}-${c.name}`}>
                   <div className="line-main cat-line">
                     <div className="cat-names">
                       <span className="chip"><Tags size={12} />{c.name}</span>
-                      <span className={`cat-trans ${c.nameEn ? '' : 'missing'}`} lang="en" title={t('admin.cat.trans.hint')}>{c.nameEn || t('admin.cat.trans.missing')}</span>
-                      <span className={`cat-trans ${c.nameRu ? '' : 'missing'}`} lang="ru" title={t('admin.cat.trans.hint')}>{c.nameRu || t('admin.cat.trans.missing')}</span>
+                      <span className={`cat-trans ${c.nameEn ? '' : 'missing'}`} lang="en" title={t('admin.cat.trans.hint')}>{c.nameEn || 'EN —'}</span>
+                      <span className={`cat-trans ${c.nameRu ? '' : 'missing'}`} lang="ru" title={t('admin.cat.trans.hint')}>{c.nameRu || 'RU —'}</span>
                     </div>
                     {c.builtin && <span className="badge badge-gray">builtin</span>}
                     <div className="count-inline">
@@ -1431,7 +1519,7 @@ export function PostEditorPage() {
 
   return (
     <div className="admin-dashboard editor-root">
-      <div className="admin-header">
+      <div className="admin-header is-sticky">
         <div>
           <h1>{editId ? t('admin.editor.edit.title', { id: editId }) : t('admin.editor.new.title')}</h1>
           <p>{t('admin.editor.desc')}</p>
@@ -1463,14 +1551,14 @@ export function PostEditorPage() {
       <div className="panel editor-meta">
         <div className="meta-row">
           <label>
-            {t('admin.f.title')} <span className="req">*</span>
+            <span className="field-label">{t('admin.f.title')}<span className="req">*</span></span>
             <input
               value={bootstrap.title}
               onChange={(e) => setBootstrap((b) => ({ ...b, title: e.target.value }))}
               placeholder={t('admin.f.title.ph')}
             />
           </label>
-          <label style={{ flex: '0 0 280px' }}>
+          <label className="meta-col-date">
             {t('admin.f.date')}
             <input
               type="date"
@@ -1478,7 +1566,7 @@ export function PostEditorPage() {
               onChange={(e) => setBootstrap((b) => ({ ...b, date: e.target.value }))}
             />
           </label>
-          <label style={{ flex: '0 0 220px' }}>
+          <label className="meta-col-status">
             {t('admin.f.status')}
             <select
               value={bootstrap.status}
@@ -1488,7 +1576,7 @@ export function PostEditorPage() {
               <option value="published">{t('admin.status.pub.opt')}</option>
             </select>
           </label>
-          <label style={{ flex: '0 0 150px' }}>
+          <label className="meta-col-lang">
             {t('admin.f.language')}
             <select
               value={bootstrap.language}
@@ -1509,7 +1597,7 @@ export function PostEditorPage() {
         </div>
         <div className="meta-row">
           <label>
-            {t('admin.f.slug')} <span className="req">*</span>
+            <span className="field-label">{t('admin.f.slug')}<span className="req">*</span></span>
             <div className="field-inline">
               <span className="prefix">/posts/</span>
               <input value={bootstrap.slug} onChange={(e) => setBootstrap((b) => ({ ...b, slug: slugify(e.target.value) }))} />
@@ -1617,8 +1705,11 @@ export function PostEditorPage() {
           </label>
         </div>
         <div className="meta-row">
-          <label style={{ flex: 1 }}>
-            {t('admin.f.cats')} <button type="button" className="row-action" onClick={addNewCategory}>{t('admin.cat.new')}</button>
+          <div className="meta-field" style={{ flex: 1 }}>
+            <div className="meta-label-row">
+              <span className="field-label">{t('admin.f.cats')}</span>
+              <button type="button" className="row-action" onClick={addNewCategory}>{t('admin.cat.new')}</button>
+            </div>
             <div className="category-options">
               {bootstrap.categoryOptions.map((c) => {
                 const localName = categoryNameFor(c.name, lang)
@@ -1637,7 +1728,7 @@ export function PostEditorPage() {
               })}
               {bootstrap.categoryOptions.length === 0 && <em className="muted">{t('admin.editor.cat.empty')}</em>}
             </div>
-          </label>
+          </div>
         </div>
         <div className="meta-row">
           <label style={{ flex: 1 }}>
@@ -1676,7 +1767,7 @@ export function PostEditorPage() {
             <button type="button" title={t('admin.tb.quote')} onClick={() => editor.line('> ')}><Quote size={15} /></button>
             <button type="button" title={t('admin.tb.ul')} onClick={() => editor.line('- ', t('admin.tb.in.item'))}><List size={15} /></button>
             <button type="button" title={t('admin.tb.ol')} onClick={() => editor.line('1. ', t('admin.tb.in.item'))}><ListOrdered size={15} /></button>
-            <button type="button" title={t('admin.tb.link')} onClick={() => editor.wrap(['[', '](https://)'], t('admin.tb.in.link'))}>🔗</button>
+            <button type="button" title={t('admin.tb.link')} onClick={() => editor.wrap(['[', '](https://)'], t('admin.tb.in.link'))}><Link2 size={15} /></button>
             <button
               type="button"
               title={t('admin.tb.pickup')}
@@ -1692,7 +1783,7 @@ export function PostEditorPage() {
             <button type="button" title={t('admin.tb.codeblock')} onClick={() => editor.wrap(['\n```ts\n', '\n```\n'], t('admin.tb.in.cb'))}>{'{ }'}</button>
             <StickerTrigger onInsert={(code) => editor.insert(code)} />
             <span className="toolbar-spacer" />
-            <button type="button" className={preview ? 'active' : ''} onClick={() => setPreview(!preview)}>
+            <button type="button" className={`toolbar-toggle${preview ? ' active' : ''}`} onClick={() => setPreview(!preview)}>
               <Eye size={14} /> {preview ? t('admin.preview.off') : t('admin.preview.on')}
             </button>
           </div>
@@ -2419,7 +2510,7 @@ export function SettingsPanel() {
   }
   return (
     <div className="admin-dashboard">
-      <div className="admin-header">
+      <div className="admin-header is-sticky">
         <div><h1>{t('admin.set.title')}</h1><p>{t('admin.set.sub')}</p></div>
         <button className="primary-button" onClick={() => void submit()} disabled={saving}>
           <Save size={14} />{saving ? t('admin.busy.saving') : t('admin.set.save')}
@@ -2427,120 +2518,136 @@ export function SettingsPanel() {
       </div>
       {msg && <div className={`banner ${msg.kind === 'ok' ? 'ok' : 'error'}`}>{msg.text}</div>}
       {loading ? <div className="skeleton-list" /> : (
-        <div className="panel settings-grid">
-          <label>
-            {t('admin.set.f.title')}
-            <input value={data.siteTitle} onChange={(e) => setData({ ...data, siteTitle: e.target.value })} />
-          </label>
-          <label>
-            {t('admin.set.f.desc')}
-            <textarea rows={2} value={data.siteDescription} onChange={(e) => setData({ ...data, siteDescription: e.target.value })} />
-          </label>
-          <label>
-            {t('admin.set.f.admins')}
-            <textarea rows={2} value={data.adminEmails} onChange={(e) => setData({ ...data, adminEmails: e.target.value })}
-              placeholder="you@example.com, editor@example.com" />
-          </label>
-          <label>
-            {t('admin.set.f.banned')}
-            <textarea rows={3} value={data.bannedWords} onChange={(e) => setData({ ...data, bannedWords: e.target.value })}
-              placeholder={t('admin.set.banned.ph')} />
-          </label>
-          <label>
-            {t('admin.set.beats.provider')}
-            <select value={data.beatsProvider} onChange={(e) => setData({ ...data, beatsProvider: e.target.value as AdminSettings['beatsProvider'] })}>
-              <option value="openai">OpenAI 兼容 API（Chat Completions）</option>
-              <option value="openai-completions">OpenAI Completions（旧版 /completions）</option>
-              <option value="openai-responses">OpenAI Responses（/responses 新版接口）</option>
-              <option value="openai-azure">Azure OpenAI（资源端点 + 部署名）</option>
-              <option value="gemini">Google Gemini</option>
-              <option value="anthropic">Anthropic Claude</option>
-            </select>
-          </label>
-          <label>
-            {t('admin.set.beats.base')}
-            <input value={data.beatsBaseUrl} onChange={(e) => setData({ ...data, beatsBaseUrl: e.target.value })}
-              placeholder={data.beatsProvider === 'openai-azure' ? 'https://你的资源.openai.azure.com' : t('admin.set.beats.base.ph')} spellCheck={false} />
-          </label>
-          <label>
-            {t('admin.set.beats.model')}
-            <input value={data.beatsModel} onChange={(e) => setData({ ...data, beatsModel: e.target.value })}
-              placeholder={data.beatsProvider === 'openai-azure' ? '部署名（deployment）' : t('admin.set.beats.model.ph')} spellCheck={false} />
-            {data.beatsProvider === 'openai-azure' && (
-              <span className="settings-test-msg">Azure 请直接填部署名；模型列表需管理面密钥，这里不支持拉取。</span>
-            )}
-            {beatsModels.length > 0 && (
-              <select value="" onChange={(e) => { if (e.target.value) setData({ ...data, beatsModel: e.target.value }) }}>
-                <option value="">{t('admin.set.beats.models.pick', { n: beatsModels.length })}</option>
-                {beatsModels.map((m) => <option key={m} value={m}>{m}</option>)}
-              </select>
-            )}
-            <div className="settings-test-row">
-              <button type="button" className="ghost-button small" onClick={() => void fetchBeatsModels()}
-                disabled={beatsModelsMsg?.kind === 'busy' || data.beatsProvider === 'openai-azure'}>
-                {beatsModelsMsg?.kind === 'busy' ? t('admin.set.beats.models.loading') : t('admin.set.beats.models')}
-              </button>
-              {beatsModelsMsg && <span className={`settings-test-msg ${beatsModelsMsg.kind}`}>{beatsModelsMsg.text}</span>}
+        <>
+          <section className="panel settings-section">
+            <div className="panel-head"><h3>{t('admin.set.sec.site')}</h3><small>{t('admin.set.sec.site.hint')}</small></div>
+            <div className="settings-grid">
+              <label>
+                {t('admin.set.f.title')}
+                <input value={data.siteTitle} onChange={(e) => setData({ ...data, siteTitle: e.target.value })} />
+              </label>
+              <label>
+                {t('admin.set.f.desc')}
+                <textarea rows={2} value={data.siteDescription} onChange={(e) => setData({ ...data, siteDescription: e.target.value })} />
+              </label>
+              <label className="full">
+                {t('admin.set.f.admins')}
+                <textarea rows={2} value={data.adminEmails} onChange={(e) => setData({ ...data, adminEmails: e.target.value })}
+                  placeholder="you@example.com, editor@example.com" />
+              </label>
+              <label className="full">
+                {t('admin.set.f.banned')}
+                <textarea rows={3} value={data.bannedWords} onChange={(e) => setData({ ...data, bannedWords: e.target.value })}
+                  placeholder={t('admin.set.banned.ph')} />
+              </label>
             </div>
-          </label>
-          <label>
-            {t('admin.set.beats.key')}
-            <input type="password" autoComplete="off" value={data.beatsApiKey}
-              onChange={(e) => setData({ ...data, beatsApiKey: e.target.value })}
-              placeholder={t('admin.set.beats.key.ph')} />
-          </label>
-          <label className="full">
-            {t('admin.set.beats.search')}
-            <select value={data.beatsSearch ? '1' : '0'}
-              onChange={(e) => setData({ ...data, beatsSearch: e.target.value === '1' })}>
-              <option value="0">{t('admin.set.beats.search.off')}</option>
-              <option value="1">{t('admin.set.beats.search.on')}</option>
-            </select>
-            <span className="settings-test-msg">{t('admin.set.beats.search.desc')}</span>
-            {data.beatsSearch && (
-              <>
-                <span className="settings-test-msg">{t('admin.set.beats.engines')}</span>
-                <div className="category-options">
-                  {BEATS_ENGINE_OPTIONS.map((eng) => {
-                    const on = selectedEngines.includes(eng.id)
-                    return (
-                      <label key={eng.id} className={`tag${on ? ' on' : ''}`}>
-                        <input type="checkbox" checked={on} onChange={() => toggleEngine(eng.id)} />
-                        {eng.label}
-                      </label>
-                    )
-                  })}
+          </section>
+
+          <section className="panel settings-section">
+            <div className="panel-head"><h3>{t('admin.set.sec.beats')}</h3><small>{t('admin.set.sec.beats.hint')}</small></div>
+            <div className="settings-grid">
+              <label>
+                {t('admin.set.beats.provider')}
+                <select value={data.beatsProvider} onChange={(e) => setData({ ...data, beatsProvider: e.target.value as AdminSettings['beatsProvider'] })}>
+                  <option value="openai">OpenAI 兼容 API（Chat Completions）</option>
+                  <option value="openai-completions">OpenAI Completions（旧版 /completions）</option>
+                  <option value="openai-responses">OpenAI Responses（/responses 新版接口）</option>
+                  <option value="openai-azure">Azure OpenAI（资源端点 + 部署名）</option>
+                  <option value="gemini">Google Gemini</option>
+                  <option value="anthropic">Anthropic Claude</option>
+                </select>
+              </label>
+              <label>
+                {t('admin.set.beats.base')}
+                <input value={data.beatsBaseUrl} onChange={(e) => setData({ ...data, beatsBaseUrl: e.target.value })}
+                  placeholder={data.beatsProvider === 'openai-azure' ? 'https://你的资源.openai.azure.com' : t('admin.set.beats.base.ph')} spellCheck={false} />
+              </label>
+              <label>
+                {t('admin.set.beats.model')}
+                <input value={data.beatsModel} onChange={(e) => setData({ ...data, beatsModel: e.target.value })}
+                  placeholder={data.beatsProvider === 'openai-azure' ? '部署名（deployment）' : t('admin.set.beats.model.ph')} spellCheck={false} />
+                {data.beatsProvider === 'openai-azure' && (
+                  <span className="settings-test-msg">Azure 请直接填部署名；模型列表需管理面密钥，这里不支持拉取。</span>
+                )}
+                {beatsModels.length > 0 && (
+                  <select value="" onChange={(e) => { if (e.target.value) setData({ ...data, beatsModel: e.target.value }) }}>
+                    <option value="">{t('admin.set.beats.models.pick', { n: beatsModels.length })}</option>
+                    {beatsModels.map((m) => <option key={m} value={m}>{m}</option>)}
+                  </select>
+                )}
+                <div className="settings-test-row">
+                  <button type="button" className="ghost-button small" onClick={() => void fetchBeatsModels()}
+                    disabled={beatsModelsMsg?.kind === 'busy' || data.beatsProvider === 'openai-azure'}>
+                    {beatsModelsMsg?.kind === 'busy' ? t('admin.set.beats.models.loading') : t('admin.set.beats.models')}
+                  </button>
+                  {beatsModelsMsg && <span className={`settings-test-msg ${beatsModelsMsg.kind}`}>{beatsModelsMsg.text}</span>}
                 </div>
-                <span className="settings-test-msg">{t('admin.set.beats.engines.desc')}</span>
-              </>
-            )}
-          </label>
-          <label className="full">
-            {t('admin.set.beats.desc')}
-            <div className="settings-test-row">
-              <button type="button" className="ghost-button small" onClick={() => void runBeatsTest()} disabled={beatsTest?.kind === 'busy'}>
-                {beatsTest?.kind === 'busy' ? t('admin.set.beats.testing') : t('admin.set.beats.test')}
-              </button>
-              {beatsTest && <span className={`settings-test-msg ${beatsTest.kind}`}>{beatsTest.text}</span>}
+              </label>
+              <label>
+                {t('admin.set.beats.key')}
+                <input type="password" autoComplete="off" value={data.beatsApiKey}
+                  onChange={(e) => setData({ ...data, beatsApiKey: e.target.value })}
+                  placeholder={t('admin.set.beats.key.ph')} />
+              </label>
+              <div className="full">
+                <span className="field-label">{t('admin.set.beats.search')}</span>
+                <select value={data.beatsSearch ? '1' : '0'}
+                  onChange={(e) => setData({ ...data, beatsSearch: e.target.value === '1' })}>
+                  <option value="0">{t('admin.set.beats.search.off')}</option>
+                  <option value="1">{t('admin.set.beats.search.on')}</option>
+                </select>
+                <span className="settings-test-msg">{t('admin.set.beats.search.desc')}</span>
+                {data.beatsSearch && (
+                  <>
+                    <span className="settings-test-msg">{t('admin.set.beats.engines')}</span>
+                    <div className="category-options">
+                      {BEATS_ENGINE_OPTIONS.map((eng) => {
+                        const on = selectedEngines.includes(eng.id)
+                        return (
+                          <label key={eng.id} className={`tag${on ? ' on' : ''}`}>
+                            <input type="checkbox" checked={on} onChange={() => toggleEngine(eng.id)} />
+                            {eng.label}
+                          </label>
+                        )
+                      })}
+                    </div>
+                    <span className="settings-test-msg">{t('admin.set.beats.engines.desc')}</span>
+                  </>
+                )}
+              </div>
+              <div className="full">
+                <span className="field-label">{t('admin.set.beats.desc')}</span>
+                <div className="settings-test-row">
+                  <button type="button" className="ghost-button small" onClick={() => void runBeatsTest()} disabled={beatsTest?.kind === 'busy'}>
+                    {beatsTest?.kind === 'busy' ? t('admin.set.beats.testing') : t('admin.set.beats.test')}
+                  </button>
+                  <span className="settings-test-msg">{t('admin.set.beats.savedHint')}</span>
+                  {beatsTest && <span className={`settings-test-msg ${beatsTest.kind}`}>{beatsTest.text}</span>}
+                </div>
+              </div>
             </div>
-          </label>
-          <label className="full">
-            {t('admin.set.f.css.a')}<code>{`<style>`}</code>{t('admin.set.f.css.b')}<code>{`<head>`}</code>{t('admin.set.f.css.c')}
-            <textarea
-              rows={16}
-              spellCheck={false}
-              className="mono-textarea"
-              value={data.customCss}
-              onChange={(e) => setData({ ...data, customCss: e.target.value })}
-              placeholder={t('admin.set.css.ph')}
-            />
-            {data.customCss && (
-              <details><summary>{t('admin.set.css.preview')}</summary>
-                <style>{data.customCss}</style>
-              </details>
-            )}
-          </label>
-        </div>
+          </section>
+
+          <section className="panel settings-section">
+            <div className="panel-head"><h3>{t('admin.set.sec.css')}</h3><small>{t('admin.set.sec.css.hint')}</small></div>
+            <label>
+              {t('admin.set.f.css.a')}<code>{`<style>`}</code>{t('admin.set.f.css.b')}<code>{`<head>`}</code>{t('admin.set.f.css.c')}
+              <textarea
+                rows={16}
+                spellCheck={false}
+                className="mono-textarea"
+                value={data.customCss}
+                onChange={(e) => setData({ ...data, customCss: e.target.value })}
+                placeholder={t('admin.set.css.ph')}
+              />
+              {data.customCss && (
+                <details><summary>{t('admin.set.css.preview')}</summary>
+                  <style>{data.customCss}</style>
+                </details>
+              )}
+            </label>
+          </section>
+        </>
       )}
       <div className="settings-tools">
         <Link to="/mt-setup" className="settings-tool-link">
@@ -2633,7 +2740,7 @@ export function SiteContentEditor() {
 
   return (
     <div className="admin-dashboard editor-root">
-      <div className="admin-header">
+      <div className="admin-header is-sticky">
         <div>
           <h1>{t('admin.content.title')}</h1>
           <p>{t('admin.content.desc')}</p>
@@ -2686,9 +2793,9 @@ export function SiteContentEditor() {
               <button type="button" title={t('admin.tb.quote')} onClick={() => linePrefix('> ', t('admin.tb.in.quote'))}><Quote size={15} /></button>
               <button type="button" title={t('admin.tb.ul')} onClick={() => linePrefix('- ', t('admin.tb.in.item'))}><List size={15} /></button>
               <button type="button" title={t('admin.tb.ol')} onClick={() => linePrefix('1. ', t('admin.tb.in.item'))}><ListOrdered size={15} /></button>
-              <button type="button" title={t('admin.tb.link')} onClick={() => wrapSel(['[', '](https://)'], t('admin.tb.in.link'))}>🔗</button>
+              <button type="button" title={t('admin.tb.link')} onClick={() => wrapSel(['[', '](https://)'], t('admin.tb.in.link'))}><Link2 size={15} /></button>
               <span className="toolbar-spacer" />
-              <button type="button" className={preview ? 'active' : ''} onClick={() => setPreview(!preview)}>
+              <button type="button" className={`toolbar-toggle${preview ? ' active' : ''}`} onClick={() => setPreview(!preview)}>
                 <Eye size={14} /> {preview ? t('admin.preview.off') : t('admin.preview.on')}
               </button>
             </div>
@@ -2742,6 +2849,9 @@ export function UserManager() {
   const [statusFilter, setStatusFilter] = React.useState<'all' | 'unverified' | 'verified'>('all')
   const [tagMgrOpen, setTagMgrOpen] = React.useState(false)
   const [tagDrafts, setTagDrafts] = React.useState<Record<string, number[]>>({})
+  const [view, setView] = React.useState<'users' | 'comments'>('users')
+  // 同一时间只展开一个用户的个签 / 警告 / 标签面板
+  const [openPanel, setOpenPanel] = React.useState<{ id: string; kind: 'sig' | 'warn' | 'tags' } | null>(null)
 
   const load = React.useCallback(async () => {
     setLoading(true); setError('')
@@ -2827,123 +2937,164 @@ export function UserManager() {
       </div>
       {msg && <div className={`banner ${msg.kind === 'ok' ? 'ok' : 'error'}`}>{msg.text}</div>}
       {error && <div className="banner error">{error}</div>}
-      <div className="panel">
-        <div className="admin-filter-row">
-          <input placeholder={t('admin.users.filter.ph')} value={query} onChange={(e) => setQuery(e.target.value)} />
-          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as 'all' | 'unverified' | 'verified')}>
-            <option value="all">{t('admin.users.status.all')}</option>
-            <option value="unverified">{t('admin.users.status.unverified')}</option>
-            <option value="verified">{t('admin.users.status.verified')}</option>
-          </select>
-          <select value={tagFilter ?? ''} onChange={(e) => setTagFilter(e.target.value ? Number(e.target.value) : null)}>
-            <option value="">{t('admin.users.alltags')}</option>
-            {tagDefs.map((tagDef) => <option key={tagDef.id} value={tagDef.id}>{tagDef.name}</option>)}
-          </select>
-          <button className="ghost-button" onClick={() => setTagMgrOpen((v) => !v)}>{tagMgrOpen ? t('admin.users.tagmgr.collapse') : t('admin.users.tagmgr')}</button>
-        </div>
-        {tagMgrOpen && (
-          <TagManager tagDefs={tagDefs} setTagDefs={setTagDefs} onMsg={setMsg} setBusyId={setBusyId} />
-        )}
-        {loading ? <div className="skeleton-list" /> : filtered.length === 0 ? (
-          <p className="admin-empty">{t('admin.users.empty')}</p>
-        ) : (
-          <ul className="commenter-list">
-            {filtered.map((row) => (
-              <li key={row.userId} id={`commenter-${row.userId}`} className="commenter-card">
-                <div className="commenter-head">
-                  <div className="commenter-avatar">{(row.displayName || row.email || '?').slice(0, 2).toUpperCase()}</div>
-                  <div className="commenter-meta">
-                    <strong>
-                      {row.displayName || t('admin.users.noname')}
-                      {!row.confirmed && <span className="user-status-badge unverified">{t('admin.users.unverified')}</span>}
-                    </strong>
-                    <small>{row.email || t('admin.users.nomail')}</small>
-                    <div className="commenter-stats">
-                      <span>{t('admin.users.comments', { n: row.commentCount })}</span>
-                      <span className={row.warningCount > 0 ? 'warn-count' : ''}>{t('admin.users.warnings', { n: row.warningCount })}</span>
-                      {row.createdAt && <span>{t('admin.users.registered', { date: new Date(row.createdAt).toLocaleDateString(dateLocale) })}</span>}
-                    </div>
-                  </div>
-                  {!row.confirmed && (
-                    <button className="ghost-button small user-confirm-btn" disabled={busyId === row.userId} onClick={() => void confirmUser(row)}>
-                      <BadgeCheck size={13} />{t('admin.users.confirm')}
-                    </button>
-                  )}
-                </div>
-                {tagDefs.length > 0 && (
-                  <div className="commenter-tags">
-                    <div className="commenter-tags-head">
-                      <span>{t('admin.users.tags')}</span>
-                      {row.tags.length > 0 && <UserTagList tagIds={row.tags} tags={tagDefs} />}
-                    </div>
-                    <div className="commenter-tag-picker">
-                      {tagDefs.map((tagDef) => {
-                        const sel = (tagDrafts[row.userId] ?? row.tags).includes(tagDef.id)
-                        return (
-                          <label key={tagDef.id} className={`tag-chip ${sel ? 'on' : ''}`} style={{ '--tag-color': tagDef.color } as React.CSSProperties}>
-                            <input type="checkbox" checked={sel} onChange={() => {
-                              const cur = tagDrafts[row.userId] ?? row.tags
-                              setTagDrafts((m) => ({ ...m, [row.userId]: sel ? cur.filter((x) => x !== tagDef.id) : [...cur, tagDef.id] }))
-                            }} />
-                            {tagDef.name}
-                          </label>
-                        )
-                      })}
-                    </div>
-                    <button className="ghost-button small" disabled={busyId === row.userId} onClick={() => void applyTags(row)}>
-                      <Save size={13} />{t('admin.users.apply.tags')}
-                    </button>
-                  </div>
-                )}
-                <div className="commenter-sig">
-                  <label>
-                    {t('admin.users.sig.label', { mod: row.signatureUpdatedBy ? t('admin.users.sig.mod', { by: row.signatureUpdatedBy }) : '' })}
-                    <textarea
-                      rows={2}
-                      value={sigDrafts[row.userId] ?? row.signature}
-                      placeholder={t('admin.users.sig.ph')}
-                      onChange={(e) => setSigDrafts((m) => ({ ...m, [row.userId]: e.target.value }))}
-                    />
-                  </label>
-                  {((sigDrafts[row.userId] ?? row.signature) || '').trim() && (
-                    <div className="commenter-sig-preview">
-                      <span>{t('admin.users.preview')}</span>
-                      <div className="comment-signature markdown-body compact"
-                        dangerouslySetInnerHTML={{ __html: renderMarkdown(sigDrafts[row.userId] ?? row.signature, 2) }} />
-                    </div>
-                  )}
-                  <div className="commenter-actions">
-                    <button className="primary-button small" disabled={busyId === row.userId} onClick={() => void setSig(row)}>
-                      <Save size={13} />{t('admin.users.sig.save')}
-                    </button>
-                    {(sigDrafts[row.userId] ?? row.signature) && (
-                      <button className="ghost-button small" disabled={busyId === row.userId} onClick={() => { setSigDrafts((m) => ({ ...m, [row.userId]: '' })); void setSig(row, true) }}>
-                        <Eraser size={13} />{t('admin.users.sig.clear')}
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <div className="commenter-warn">
-                  <label>
-                    {t('admin.warn.label')}
-                    <textarea
-                      rows={2}
-                      value={warnDrafts[row.userId] ?? ''}
-                      placeholder={t('admin.warn.ph')}
-                      onChange={(e) => setWarnDrafts((m) => ({ ...m, [row.userId]: e.target.value }))}
-                    />
-                  </label>
-                  <button className="danger-button small" disabled={busyId === row.userId || (warnDrafts[row.userId] || '').trim().length < 2} onClick={() => void warn(row)}>
-                    <MessageSquareWarning size={13} />{t('admin.warn.send')}
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
+      <div className="admin-filter-tabs admin-view-tabs">
+        <button className={view === 'users' ? 'on' : ''} onClick={() => setView('users')}>
+          {t('admin.users.tab.users')}{rows && <em>{rows.length}</em>}
+        </button>
+        <button className={view === 'comments' ? 'on' : ''} onClick={() => setView('comments')}>
+          {t('admin.users.tab.comments')}
+        </button>
       </div>
 
-      <AdminCommentSearch rows={rows ?? []} />
+      {view === 'users' ? (
+        <div className="panel">
+          <div className="admin-filter-row">
+            <input placeholder={t('admin.users.filter.ph')} value={query} onChange={(e) => setQuery(e.target.value)} />
+            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as 'all' | 'unverified' | 'verified')}>
+              <option value="all">{t('admin.users.status.all')}</option>
+              <option value="unverified">{t('admin.users.status.unverified')}</option>
+              <option value="verified">{t('admin.users.status.verified')}</option>
+            </select>
+            <select value={tagFilter ?? ''} onChange={(e) => setTagFilter(e.target.value ? Number(e.target.value) : null)}>
+              <option value="">{t('admin.users.alltags')}</option>
+              {tagDefs.map((tagDef) => <option key={tagDef.id} value={tagDef.id}>{tagDef.name}</option>)}
+            </select>
+            <button className="ghost-button" onClick={() => setTagMgrOpen((v) => !v)}>{tagMgrOpen ? t('admin.users.tagmgr.collapse') : t('admin.users.tagmgr')}</button>
+          </div>
+          {tagMgrOpen && (
+            <TagManager tagDefs={tagDefs} setTagDefs={setTagDefs} onMsg={setMsg} setBusyId={setBusyId} />
+          )}
+          {loading ? <div className="skeleton-list" /> : filtered.length === 0 ? (
+            <p className="admin-empty">{t('admin.users.empty')}</p>
+          ) : (
+            <ul className="commenter-list">
+              {filtered.map((row) => {
+                const panel = openPanel?.id === row.userId ? openPanel.kind : null
+                return (
+                  <li key={row.userId} id={`commenter-${row.userId}`} className={`commenter-card${panel ? ' expanded' : ''}`}>
+                    <div className="commenter-head">
+                      <div className="commenter-avatar">{(row.displayName || row.email || '?').slice(0, 2).toUpperCase()}</div>
+                      <div className="commenter-meta">
+                        <strong>
+                          {row.displayName || t('admin.users.noname')}
+                          {!row.confirmed && <span className="user-status-badge unverified">{t('admin.users.unverified')}</span>}
+                        </strong>
+                        <small>{row.email || t('admin.users.nomail')}</small>
+                        <div className="commenter-stats">
+                          <span>{t('admin.users.comments', { n: row.commentCount })}</span>
+                          <span className={row.warningCount > 0 ? 'warn-count' : ''}>{t('admin.users.warnings', { n: row.warningCount })}</span>
+                          {row.createdAt && <span>{t('admin.users.registered', { date: new Date(row.createdAt).toLocaleDateString(dateLocale) })}</span>}
+                        </div>
+                      </div>
+                      <div className="commenter-toolbar">
+                        {!row.confirmed && (
+                          <button className="ghost-button small user-confirm-btn" disabled={busyId === row.userId} onClick={() => void confirmUser(row)}>
+                            <BadgeCheck size={13} />{t('admin.users.confirm')}
+                          </button>
+                        )}
+                        <button className={`row-action${panel === 'sig' ? ' primary' : ''}`} onClick={() => setOpenPanel(panel === 'sig' ? null : { id: row.userId, kind: 'sig' })}>
+                          <Pencil size={13} />{t('admin.users.action.sig')}
+                        </button>
+                        <button className={`row-action${panel === 'warn' ? ' primary' : ''}`} onClick={() => setOpenPanel(panel === 'warn' ? null : { id: row.userId, kind: 'warn' })}>
+                          <MessageSquareWarning size={13} />{t('admin.users.action.warn')}
+                        </button>
+                        {tagDefs.length > 0 && (
+                          <button className={`row-action${panel === 'tags' ? ' primary' : ''}`} onClick={() => setOpenPanel(panel === 'tags' ? null : { id: row.userId, kind: 'tags' })}>
+                            <Tags size={13} />{t('admin.users.action.tags')}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    {row.tags.length > 0 && (
+                      <div className="commenter-tagline">
+                        <span className="muted small">{t('admin.users.tags')}</span>
+                        <UserTagList tagIds={row.tags} tags={tagDefs} />
+                      </div>
+                    )}
+                    {panel === 'tags' && (
+                      <div className="commenter-detail">
+                        <div className="commenter-tag-picker">
+                          {tagDefs.map((tagDef) => {
+                            const sel = (tagDrafts[row.userId] ?? row.tags).includes(tagDef.id)
+                            return (
+                              <label key={tagDef.id} className={`tag-chip ${sel ? 'on' : ''}`} style={{ '--tag-color': tagDef.color } as React.CSSProperties}>
+                                <input type="checkbox" checked={sel} onChange={() => {
+                                  const cur = tagDrafts[row.userId] ?? row.tags
+                                  setTagDrafts((m) => ({ ...m, [row.userId]: sel ? cur.filter((x) => x !== tagDef.id) : [...cur, tagDef.id] }))
+                                }} />
+                                {tagDef.name}
+                              </label>
+                            )
+                          })}
+                        </div>
+                        <div className="commenter-actions">
+                          <button className="ghost-button small" disabled={busyId === row.userId} onClick={() => void applyTags(row)}>
+                            <Save size={13} />{t('admin.users.apply.tags')}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    {panel === 'sig' && (
+                      <div className="commenter-detail">
+                        <div className="commenter-sig">
+                          <label>
+                            {t('admin.users.sig.label', { mod: row.signatureUpdatedBy ? t('admin.users.sig.mod', { by: row.signatureUpdatedBy }) : '' })}
+                            <textarea
+                              rows={2}
+                              value={sigDrafts[row.userId] ?? row.signature}
+                              placeholder={t('admin.users.sig.ph')}
+                              onChange={(e) => setSigDrafts((m) => ({ ...m, [row.userId]: e.target.value }))}
+                            />
+                          </label>
+                          {((sigDrafts[row.userId] ?? row.signature) || '').trim() && (
+                            <div className="commenter-sig-preview">
+                              <span>{t('admin.users.preview')}</span>
+                              <div className="comment-signature markdown-body compact"
+                                dangerouslySetInnerHTML={{ __html: renderMarkdown(sigDrafts[row.userId] ?? row.signature, 2) }} />
+                            </div>
+                          )}
+                          <div className="commenter-actions">
+                            <button className="primary-button small" disabled={busyId === row.userId} onClick={() => void setSig(row)}>
+                              <Save size={13} />{t('admin.users.sig.save')}
+                            </button>
+                            {(sigDrafts[row.userId] ?? row.signature) && (
+                              <button className="ghost-button small" disabled={busyId === row.userId} onClick={() => { setSigDrafts((m) => ({ ...m, [row.userId]: '' })); void setSig(row, true) }}>
+                                <Eraser size={13} />{t('admin.users.sig.clear')}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                    {panel === 'warn' && (
+                      <div className="commenter-detail">
+                        <div className="commenter-warn">
+                          <label>
+                            {t('admin.warn.label')}
+                            <textarea
+                              rows={2}
+                              value={warnDrafts[row.userId] ?? ''}
+                              placeholder={t('admin.warn.ph')}
+                              onChange={(e) => setWarnDrafts((m) => ({ ...m, [row.userId]: e.target.value }))}
+                            />
+                          </label>
+                          <button className="danger-button small" disabled={busyId === row.userId || (warnDrafts[row.userId] || '').trim().length < 2} onClick={() => void warn(row)}>
+                            <MessageSquareWarning size={13} />{t('admin.warn.send')}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </div>
+      ) : (
+        <div className="panel">
+          <AdminCommentSearch rows={rows ?? []} embedded />
+        </div>
+      )}
     </div>
   )
 }
@@ -2951,11 +3102,11 @@ export function UserManager() {
 // =================================================================
 // 管理员评论搜索：范围（自己 / 所有人 / 指定人）+ 正文关键词
 // =================================================================
-function AdminCommentSearch({ rows }: { rows: CommenterRow[] }) {
+function AdminCommentSearch({ rows, embedded = false }: { rows: CommenterRow[]; embedded?: boolean }) {
   const t = useT()
   const lang = useLang()
   const dateLocale = lang === 'zh' ? 'zh-CN' : lang === 'ru' ? 'ru-RU' : 'en-US'
-  const [open, setOpen] = React.useState(false)
+  const [open, setOpen] = React.useState(embedded)
   const [scope, setScope] = React.useState<'mine' | 'all' | 'user'>('all')
   const [targetUserId, setTargetUserId] = React.useState('')
   const [keyword, setKeyword] = React.useState('')
@@ -2971,46 +3122,49 @@ function AdminCommentSearch({ rows }: { rows: CommenterRow[] }) {
     finally { setLoading(false) }
   }, [scope, targetUserId, keyword])
 
-  return (
-    <div className="panel admin-comment-search">
-      <button className="ghost-button" onClick={() => setOpen((v) => !v)}>{open ? t('admin.cs.collapse') : t('admin.cs.toggle')}</button>
-      {open && (
-        <div className="comment-search-body">
-          <div className="admin-filter-row">
-            <select value={scope} onChange={(e) => setScope(e.target.value as typeof scope)}>
-              <option value="mine">{t('admin.cs.mine')}</option>
-              <option value="all">{t('admin.cs.all')}</option>
-              <option value="user">{t('admin.cs.user')}</option>
-            </select>
-            {scope === 'user' && (
-              <select value={targetUserId} onChange={(e) => setTargetUserId(e.target.value)}>
-                <option value="">{t('admin.cs.select')}</option>
-                {rows.map((r) => <option key={r.userId} value={r.userId}>{t('admin.cs.user.opt', { name: r.displayName || r.email, n: r.commentCount })}</option>)}
-              </select>
-            )}
-            <input placeholder={t('admin.cs.ph')} value={keyword} onChange={(e) => setKeyword(e.target.value)} />
-            <button className="primary-button small" onClick={() => void run()}>{loading ? t('admin.busy.searching') : t('admin.cs.search')}</button>
-          </div>
-          {list.length === 0 ? (
-            <p className="admin-empty">{loading ? t('admin.busy.loading') : t('admin.cs.empty')}</p>
-          ) : (
-            <ul className="admin-comments-list">
-              {list.map((c) => (
-                <li key={c.id} className="admin-comment-item">
-                  <Link to="/posts/$slug" params={{ slug: c.postSlug }} className="admin-comment-post">{c.postTitle}</Link>
-                  <span className="admin-comment-who">{c.userName}</span>
-                  <p className="admin-comment-body">{c.body}</p>
-                  <time>{new Date(c.createdAt).toLocaleString(dateLocale, { dateStyle: 'medium', timeStyle: 'short' })}</time>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+  const body = (
+    <div className="comment-search-body">
+      <div className="admin-filter-row">
+        <select value={scope} onChange={(e) => setScope(e.target.value as typeof scope)}>
+          <option value="mine">{t('admin.cs.mine')}</option>
+          <option value="all">{t('admin.cs.all')}</option>
+          <option value="user">{t('admin.cs.user')}</option>
+        </select>
+        {scope === 'user' && (
+          <select value={targetUserId} onChange={(e) => setTargetUserId(e.target.value)}>
+            <option value="">{t('admin.cs.select')}</option>
+            {rows.map((r) => <option key={r.userId} value={r.userId}>{t('admin.cs.user.opt', { name: r.displayName || r.email, n: r.commentCount })}</option>)}
+          </select>
+        )}
+        <input placeholder={t('admin.cs.ph')} value={keyword} onChange={(e) => setKeyword(e.target.value)} />
+        <button className="primary-button small" onClick={() => void run()}>{loading ? t('admin.busy.searching') : t('admin.cs.search')}</button>
+      </div>
+      {list.length === 0 ? (
+        <p className="admin-empty">{loading ? t('admin.busy.loading') : t('admin.cs.empty')}</p>
+      ) : (
+        <ul className="admin-comments-list">
+          {list.map((c) => (
+            <li key={c.id} className="admin-comment-item">
+              <Link to="/posts/$slug" params={{ slug: c.postSlug }} className="admin-comment-post">{c.postTitle}</Link>
+              <span className="admin-comment-who">{c.userName}</span>
+              <p className="admin-comment-body">{c.body}</p>
+              <time>{new Date(c.createdAt).toLocaleString(dateLocale, { dateStyle: 'medium', timeStyle: 'short' })}</time>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   )
-}
 
+  if (embedded) return body
+
+  return (
+    <div className="panel admin-comment-search">
+      <button className="ghost-button" onClick={() => setOpen((v) => !v)}>{open ? t('admin.cs.collapse') : t('admin.cs.toggle')}</button>
+      {open && body}
+    </div>
+  )
+}
 // =================================================================
 // 身份标签定义管理：增 / 删 / 改（名称 / 颜色 / 特效）
 // =================================================================

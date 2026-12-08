@@ -5,12 +5,17 @@ export function drawShareCard(opts: {
   chain: string[]
   score: number
   best: number
-  captions: string[]
+  /** 已按有效分选好的档位文案 */
+  caption: string
+  /** 档位标题，例如「传说级链条」 */
+  gradeTitle: string
+  /** 本局辅助说明，例如「提示 ×2 · 含金量 76%」 */
+  assistLine: string
   noteOf: (name: string) => { spice?: number; reason?: string } | undefined
   emojiOf: (name: string) => string
   t: TFn
 }): HTMLCanvasElement {
-  const { chain, score, best, captions, noteOf, emojiOf, t } = opts
+  const { chain, score, best, caption, gradeTitle, assistLine, noteOf, emojiOf, t } = opts
   const W = 1080
   const H = 1350
   const pad = 64
@@ -81,7 +86,7 @@ export function drawShareCard(opts: {
   g.fillText(t('beats.name'), x, pad + 96)
   g.fillStyle = sub
   g.font = '400 26px "Segoe UI", system-ui, sans-serif'
-  g.fillText(t('beats.share.subtitle'), x, pad + 140)
+  g.fillText(gradeTitle, x, pad + 140)
 
   let hash = 0
   for (const w of chain) for (let i = 0; i < w.length; i++) hash = (hash * 31 + w.charCodeAt(i)) >>> 0
@@ -105,19 +110,22 @@ export function drawShareCard(opts: {
   g.font = '400 28px "Segoe UI", system-ui, sans-serif'
   g.fillText(`${t('beats.best')} · ${best}`, x, pad + 372)
 
-  const caption = captions[Math.min(score, captions.length - 1)] ?? ''
+  g.fillStyle = sub
+  g.font = '400 22px "Segoe UI", system-ui, sans-serif'
+  g.fillText(wrapText(g, assistLine, right - x, 1)[0] ?? '', x, pad + 404)
+
   g.fillStyle = accent
   g.font = '500 26px "Segoe UI", system-ui, sans-serif'
-  g.fillText(caption, x, pad + 424)
+  g.fillText(wrapText(g, caption, right - x, 1)[0] ?? '', x, pad + 444)
 
   g.strokeStyle = line
   g.lineWidth = 2
-  g.beginPath(); g.moveTo(x, pad + 458); g.lineTo(right, pad + 458); g.stroke()
+  g.beginPath(); g.moveTo(x, pad + 478); g.lineTo(right, pad + 478); g.stroke()
 
   const hasReason = chain.slice(1).some((w) => !!noteOf(w)?.reason)
   const maxItems = hasReason ? 5 : 6
   const items = chain.slice(-maxItems)
-  let rowY = pad + 522
+  let rowY = pad + 542
   const step = items.length > 1
     ? Math.min(140, Math.max(88, Math.floor(470 / (items.length - 1))))
     : 88

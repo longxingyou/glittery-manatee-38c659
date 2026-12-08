@@ -38,6 +38,8 @@ export interface SavedGame {
   dailyKey?: string
   dailyResults?: DailyCell[]
   practiceBase?: string
+  /** 本局辅助次数：用于分享评价折算有效分与含金量 */
+  assists?: { hints: number; undos: number; retries: number }
   updatedAt: number
 }
 

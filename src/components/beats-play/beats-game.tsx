@@ -18,10 +18,11 @@ import {
   Users,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { useLang, useT, type Lang } from '@/lib/i18n'
+import { useLang, useT } from '@/lib/i18n'
 import { BeatsRoom } from '@/components/beats-room'
 import { STARTER_ANSWERS, preJudge } from '@/lib/beats-precomputed'
 import { getCachedVerdict, setCachedVerdict } from '@/lib/beats-verdict-cache'
+import { gradeRun } from '@/lib/beats-grade'
 import { beatClientId, trackBeat } from '@/lib/beats-analytics'
 import {
   ACHIEVEMENTS,
@@ -70,111 +71,6 @@ import { drawShareCard } from './share-card'
  * - 战绩图用 canvas 本地生成；分享链接把整条链编码进 ?c=；
  * - 图鉴 / 成就 / 周榜 / 自定义判定标准全部在本地或 DO 完成。
  */
-
-const SHARE_CAPTIONS: Record<Lang, string[]> = {
-  zh: [
-    '连石头都没打动，石头都替你尴尬。',
-    '开局就翻车，这局主打一个重在参与。',
-    '只赢一把就收手？胆量跟战绩一样小。',
-    '刚热身就结束，观众还没坐稳。',
-    '有点手感了，但离离谱还差十条街。',
-    '五连而已，先别急着发朋友圈。',
-    '开始有点样子了，继续，别飘。',
-    '勉强算个入门级搅局者，别高兴太早。',
-    '不错，牛顿的眉头开始皱了。',
-    '物理老师已经在群里艾特你了。',
-    '手感来了，可以稍微嚣张一下。',
-    '常识开始跟不上你的脑洞。',
-    '裁判翻书的速度快赶上你了。',
-    '这已经不是运气能解释的了。',
-    '围观群众开始记笔记。',
-    '你成功让字典显得不够用。',
-    'AI 裁判开始怀疑自己的常识库。',
-    '这链条已经有点邪门了。',
-    '建议给链条买个保险。',
-    '离谱指数正在失去参考价值。',
-    '你是在给万物重新排座次吗？',
-    '物理定律申请退出群聊。',
-    '宇宙开始给你让路。',
-    '裁判已放弃抵抗，只剩敬佩。',
-    '这已经不是游戏，是行为艺术。',
-    '建议把这条链裱起来。',
-    '常识在门外排队等叫号。',
-    '你的脑洞已经申请独立主权。',
-    '裁判开始怀疑人生，不是怀疑你。',
-    '万物在你面前重新自我介绍。',
-    '历史会记住这条不讲理的链。',
-    '传说级链条，建议直接申遗。',
-  ],
-  en: [
-    "You couldn't even budge a rock. The rock feels bad for you.",
-    'Opening loss — the participation trophy is in the mail.',
-    'One win and you retire? Bold strategy, tiny streak.',
-    "Warm-up just ended. The audience hasn't sat down yet.",
-    'Some rhythm, but still ten blocks away from unhinged.',
-    "Five wins. Don't post it just yet.",
-    "Now we're talking. Keep going, don't get cocky.",
-    "A certified beginner troublemaker. Don't celebrate too early.",
-    'Not bad. Newton just raised an eyebrow.',
-    "Physics teacher has @'d you in the group chat.",
-    'The rhythm is real. Feel free to get a little cocky.',
-    'Common sense is losing track of your ideas.',
-    'The referee is flipping the rulebook as fast as you type.',
-    'Luck stopped explaining this a while ago.',
-    'The crowd is taking notes now.',
-    "You've officially outgrown the dictionary.",
-    'The AI referee is questioning its own common sense.',
-    'This chain is getting genuinely cursed.',
-    'Someone should insure this chain.',
-    'The chaos meter is losing credibility.',
-    'Are you re-ranking all of existence?',
-    'Physics has requested to leave the chat.',
-    'The universe is stepping aside for you.',
-    'The referee surrenders. Only respect remains.',
-    "This is no longer a game. It's performance art.",
-    'Frame this chain and put it on a wall.',
-    'Common sense is waiting outside for its turn.',
-    'Your imagination has applied for sovereignty.',
-    'The referee is questioning life, not you.',
-    'Everything is reintroducing itself to you.',
-    'History will remember this unreasonable chain.',
-    'Legendary chain. Consider UNESCO listing.',
-  ],
-  ru: [
-    'Ты даже камень не сдвинул. Камню за тебя неловко.',
-    'Сразу провал — медаль за участие уже в пути.',
-    'Одна победа и на пенсию? Смело, но маловато.',
-    'Разминка кончилась, зрители ещё не сели.',
-    'Ритм появился, но до абсурда ещё десять шагов.',
-    'Пять побед. В соцсети пока рано.',
-    'Вот это уже разговор. Только не зазнавайся.',
-    'Начинающий возмутитель спокойствия. Рано радоваться.',
-    'Неплохо. Ньютон поднял бровь.',
-    'Учитель физики уже тегнул тебя в чате.',
-    'Появился ритм. Можно немного понаглеть.',
-    'Здравый смысл перестаёт успевать за тобой.',
-    'Судья листает правила почти с твоей скоростью.',
-    'Удача перестала это объяснять уже давно.',
-    'Публика уже записывает.',
-    'Ты официально перерос словарь.',
-    'ИИ-судья начал сомневаться в своей эрудиции.',
-    'Цепочка становится по-настоящему жуткой.',
-    'Кто-нибудь застрахуйте эту цепочку.',
-    'Индекс абсурда теряет доверие.',
-    'Ты что, переставляешь всё мироздание?',
-    'Физика попросила выйти из чата.',
-    'Вселенная уступает тебе дорогу.',
-    'Судья сдался. Осталось только уважение.',
-    'Это уже не игра, а перформанс.',
-    'Эту цепочку пора вешать в раму.',
-    'Здравый смысл ждёт своей очереди за дверью.',
-    'Твоё воображение подало заявку на суверенитет.',
-    'Судья сомневается в жизни, а не в тебе.',
-    'Всё вокруг заново тебе представляется.',
-    'История запомнит эту нелогичную цепочку.',
-    'Легендарная цепочка. Пора в список наследия.',
-  ],
-}
 
 const BEST_KEY = 'sg-beats-best'
 /** 图鉴稀有度：只用判定接口已返回的 ordinal/hits，不额外查服务端 */
@@ -255,6 +151,10 @@ export function BeatsGame() {
   const [hints, setHints] = useState<Array<{ word: string; from: 'players' | 'ai'; count?: number }>>([])
   const [hintBusy, setHintBusy] = useState(false)
   const [hintsLeft, setHintsLeft] = useState(3)
+  /** 本局辅助次数：分享评价折算有效分与含金量 */
+  const [hintsUsed, setHintsUsed] = useState(0)
+  const [undos, setUndos] = useState(0)
+  const [retries, setRetries] = useState(0)
   const [discovery, setDiscovery] = useState<{ ordinal: number; hits: number } | null>(null)
 
   const [dailyCells, setDailyCells] = useState<DailyCell[]>([])
@@ -285,6 +185,24 @@ export function BeatsGame() {
 
   const current = chain[chain.length - 1]!
   const score = chain.length - 1
+
+  // 分享评价：原始连击扣掉提示/反悔/犹豫重试后，再分档选文案
+  const grade = useMemo(
+    () => gradeRun(score, { hints: hintsUsed, undos, retries }, chain.join('|')),
+    [score, hintsUsed, undos, retries, chain],
+  )
+  const gradeTitle = t(grade.titleKey)
+  const gradeCaption = t(grade.captionKey)
+  const assistLine = useMemo(() => {
+    const parts: string[] = []
+    if (hintsUsed) parts.push(t('beats.grade.hints', { n: hintsUsed }))
+    if (undos) parts.push(t('beats.grade.undos', { n: undos }))
+    if (retries) parts.push(t('beats.grade.retries', { n: retries }))
+    if (!parts.length) return t('beats.grade.pure')
+    const counts = parts.join(' · ')
+    // 0 连击不展示含金量，避免出现「0 连击 · 含金量 88%」的怪组合
+    return score > 0 ? `${counts} · ${t('beats.grade.purity', { n: grade.purity })}` : counts
+  }, [hintsUsed, undos, retries, grade.purity, score, t])
   const prev = chain.length > 1 ? chain[chain.length - 2]! : ''
   const emojiOf = (name: string) => emojis[normItem(name)] || name.slice(0, 1)
   const noteOf = (name: string) => notes[normItem(name)]
@@ -358,6 +276,9 @@ export function BeatsGame() {
       setSharedView(true)
       setGhost({ chain: params.chain, score: params.chain.length - 1 })
       setBoardLocked(true)
+      setHintsUsed(0)
+      setUndos(0)
+      setRetries(0)
       setHydrated(true)
       void beginRun()
       trackBeat('session_start', { mode: 'ghost' })
@@ -377,6 +298,9 @@ export function BeatsGame() {
       setReason(null)
       setDailyCells([])
       setDailyKey(today)
+      setHintsUsed(0)
+      setUndos(0)
+      setRetries(0)
     } else if (saved) {
       setTab(saved.mode)
       setChain(saved.chain)
@@ -390,6 +314,9 @@ export function BeatsGame() {
       setDailyKey(saved.dailyKey ?? '')
       setRestored(true)
       setBoardLocked(true)
+      setHintsUsed(saved.assists?.hints ?? 0)
+      setUndos(saved.assists?.undos ?? 0)
+      setRetries(saved.assists?.retries ?? 0)
     } else {
       setDailyKey(today)
     }
@@ -415,6 +342,9 @@ export function BeatsGame() {
     setError(null)
     setHints([])
     setHintsLeft(3)
+    setHintsUsed(0)
+    setUndos(0)
+    setRetries(0)
     setGhost(null)
     setDiscovery(null)
     setDailyCells([])
@@ -445,10 +375,11 @@ export function BeatsGame() {
       criteria,
       dailyKey: tab === 'daily' ? dailyKey : undefined,
       dailyResults: tab === 'daily' ? dailyCells : undefined,
+      assists: { hints: hintsUsed, undos, retries },
       updatedAt: Date.now(),
     }
     writeSaved(game)
-  }, [hydrated, roomCode, sharedView, lang, tab, chain, notes, emojis, status, reason, criteria, dailyKey, dailyCells])
+  }, [hydrated, roomCode, sharedView, lang, tab, chain, notes, emojis, status, reason, criteria, dailyKey, dailyCells, hintsUsed, undos, retries])
 
   // 首屏直接把光标放进输入框，减少第一次出招的摩擦
   useEffect(() => {
@@ -595,6 +526,9 @@ export function BeatsGame() {
     setError(null)
     setHints([])
     setHintsLeft(3)
+    setHintsUsed(0)
+    setUndos(0)
+    setRetries(0)
     setGhost(null)
     setDiscovery(null)
     setDailyCells([])
@@ -712,6 +646,7 @@ export function BeatsGame() {
               : t('beats.err.uncertain'),
           })
           setError(t('beats.uncertain.hint'))
+          setRetries((n) => n + 1)
         } else {
           setError(
             data.source === 'unparsed'
@@ -751,6 +686,7 @@ export function BeatsGame() {
     setError(null)
     setInput('')
     setHints([])
+    setUndos((n) => n + 1)
     setDailyCells((cells) => cells.slice(0, -1))
   }
 
@@ -775,6 +711,7 @@ export function BeatsGame() {
       if (data.ok && data.hints?.length) {
         setHints(data.hints.slice(0, 3))
         setHintsLeft((n) => Math.max(0, n - 1))
+        setHintsUsed((n) => n + 1)
         bumpStats({ hintsUsed: 1 })
         trackBeat('hint', { from: data.hints[0]?.from ?? 'none' })
       } else {
@@ -803,12 +740,13 @@ export function BeatsGame() {
   const shareText = useCallback(() => {
     const day = dailyKey || utcDateKey()
     const head = isDaily
-      ? `${t('beats.daily.title')} ${day} ${gridOf(dailyCells)}`
-      : `${t('beats.name')} ${score} ${t('beats.score')}`
+      ? `${t('beats.daily.title')} ${day} ${gridOf(dailyCells)} · ${gradeTitle}`
+      : `${t('beats.name')} ${score} ${t('beats.score')} · ${gradeTitle}`
     const line = isDaily ? '' : chain.slice(-12).map((w) => emojis[normItem(w)] || w.slice(0, 1)).join('→')
+    const assist = grade.penalty > 0 ? `\n${assistLine}` : ''
     const ghostLine = ghost ? `\n${t('beats.ghost.challenge', { n: score })}` : ''
-    return `${head}${line ? `\n${line}` : ''}${ghostLine}\n${shareUrlFor(chain)}`
-  }, [isDaily, dailyKey, dailyCells, chain, score, t, ghost, emojis])
+    return `${head}${line ? `\n${line}` : ''}${assist}${ghostLine}\n${shareUrlFor(chain)}`
+  }, [isDaily, dailyKey, dailyCells, chain, score, t, ghost, emojis, gradeTitle, assistLine, grade.penalty])
 
   /** 文本优先：移动端唤起系统分享，桌面端复制；图片另存是兜底 */
   const shareNative = async () => {
@@ -834,7 +772,17 @@ export function BeatsGame() {
 
   const shareImage = () => {
     trackBeat('share', { kind: 'image' })
-    const canvas = drawShareCard({ chain, score, best, captions: SHARE_CAPTIONS[lang], noteOf, emojiOf, t })
+    const canvas = drawShareCard({
+      chain,
+      score,
+      best,
+      caption: gradeCaption,
+      gradeTitle,
+      assistLine,
+      noteOf,
+      emojiOf,
+      t,
+    })
     canvas.toBlob((blob) => {
       if (!blob) return
       const url = URL.createObjectURL(blob)
@@ -1145,9 +1093,15 @@ export function BeatsGame() {
 
             {status === 'over' ? (
               <div className="beats-over">
-                <h2>{t('beats.over.title')}</h2>
+                <p className="beats-grade-label">{t('beats.over.title')}</p>
+                <h2>{gradeTitle}</h2>
                 {reason?.text ? <p className={`beats-reason ${reason.kind}`} role="status" aria-live="polite">{reason.text}</p> : null}
                 <p className="beats-over-desc">{t('beats.over.desc', { n: score })}</p>
+                <p className="beats-grade-caption">{gradeCaption}</p>
+                <div className="beats-grade-meta">
+                  <span>{assistLine}</span>
+                  {grade.penalty > 0 && score > 0 ? <span>{t('beats.grade.effective', { n: grade.effectiveScore })}</span> : null}
+                </div>
                 {isDaily ? <p className="beats-daily-grid">{gridOf(dailyCells)}</p> : null}
                 {ghost ? (
                   <p className={`beats-ghost-result ${score > ghost.score ? 'ahead' : score < ghost.score ? 'behind' : 'even'}`}>

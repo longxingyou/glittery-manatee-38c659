@@ -43,6 +43,7 @@ export function emptySaved(lang: Lang, mode: GameMode): SavedGame {
     status: 'playing',
     reason: null,
     criteria: '',
+    assists: { hints: 0, undos: 0, retries: 0 },
     updatedAt: Date.now(),
   }
 }
@@ -78,6 +79,13 @@ export function readSaved(lang: Lang): SavedGame | null {
         ? data.dailyResults.filter((r): r is DailyCell => r === 'win' || r === 'lose' || r === 'pending').slice(0, DAILY_ROUNDS)
         : undefined,
       practiceBase: typeof data.practiceBase === 'string' ? data.practiceBase : undefined,
+      assists: data.assists && typeof data.assists === 'object'
+        ? {
+            hints: Math.max(0, Math.min(99, Number(data.assists.hints) || 0)),
+            undos: Math.max(0, Math.min(99, Number(data.assists.undos) || 0)),
+            retries: Math.max(0, Math.min(99, Number(data.assists.retries) || 0)),
+          }
+        : undefined,
       updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : Date.now(),
     }
   } catch {

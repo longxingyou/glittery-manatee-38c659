@@ -15,9 +15,18 @@ import { boardSubmit, boardTop, type BoardData } from '../lib/beats-do.js'
 const MEM_TTL_MS = 30_000
 let memBoard: { at: number; board: BoardData } | null = null
 
+const assistsSchema = z
+  .object({
+    hints: z.number().int().min(0).max(99).optional(),
+    undos: z.number().int().min(0).max(99).optional(),
+    retries: z.number().int().min(0).max(99).optional(),
+  })
+  .optional()
+
 const submitSchema = z.object({
   player: z.string().trim().min(1).max(24),
   score: z.number().int().min(0).max(200),
+  assists: assistsSchema,
   runId: z.string().min(8).max(80),
   clientId: clientIdSchema,
 })

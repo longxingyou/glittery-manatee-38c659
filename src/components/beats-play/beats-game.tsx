@@ -5,6 +5,7 @@ import {
   Download,
   Fingerprint,
   Flag,
+  HelpCircle,
   Link2,
   Lightbulb,
   ListOrdered,
@@ -16,13 +17,14 @@ import {
   Trophy,
   Undo2,
   Users,
+  X,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useLang, useT } from '@/lib/i18n'
 import { BeatsRoom } from '@/components/beats-room'
 import { STARTER_ANSWERS, preJudge } from '@/lib/beats-precomputed'
 import { getCachedVerdict, setCachedVerdict } from '@/lib/beats-verdict-cache'
-import { gradeRun } from '@/lib/beats-grade'
+import { ASSIST_RETENTION, GRADE_TIERS, gradeRun } from '@/lib/beats-grade'
 import { beatClientId, trackBeat } from '@/lib/beats-analytics'
 import {
   ACHIEVEMENTS,
@@ -73,6 +75,19 @@ import { drawShareCard } from './share-card'
  */
 
 const BEST_KEY = 'sg-beats-best'
+/** 分数说明弹窗：档位区间与辅助保留比例都从共享层读取，避免与计分逻辑脱节 */
+const TIER_ROWS = GRADE_TIERS.map((entry, i) => {
+  const upper = i === 0 ? null : GRADE_TIERS[i - 1]!.min - 1
+  return {
+    ...entry,
+    range: upper === null ? `${entry.min}+` : upper === entry.min ? `${entry.min}` : `${entry.min}–${upper}`,
+  }
+})
+const RETENTION_ROWS = [
+  { key: 'beats.scoreHelp.retain.undo', rate: ASSIST_RETENTION.undo },
+  { key: 'beats.scoreHelp.retain.hint', rate: ASSIST_RETENTION.hint },
+  { key: 'beats.scoreHelp.retain.retry', rate: ASSIST_RETENTION.retry },
+] as const
 /** 图鉴稀有度：只用判定接口已返回的 ordinal/hits，不额外查服务端 */
 function rarityOf(e: CodexEntry): { key: string; tone: 'first' | 'epic' | 'rare' | 'uncommon' } | null {
   if (e.ordinal === 1) return { key: 'beats.codex.rarity.first', tone: 'first' }
@@ -166,6 +181,7 @@ export function BeatsGame() {
   const [dailyStats, setDailyStats] = useState<{ runs: number; perfect: number; wins: number; rounds: number } | null>(null)
 
   const [panel, setPanel] = useState<Panel>('none')
+  const [helpOpen, setHelpOpen] = useState(false)
   const [codex, setCodex] = useState<Record<string, CodexEntry>>({})
   const [ach, setAch] = useState<Record<string, number>>({})
   const [achToast, setAchToast] = useState<string | null>(null)
@@ -394,6 +410,16 @@ export function BeatsGame() {
     const desc = document.querySelector('meta[name="description"]')
     if (desc) desc.setAttribute('content', `${t('beats.name')} · ${t('beats.over.desc', { n: score })}`)
   }, [score, t, roomCode])
+
+  // 分数说明弹窗：Esc 关闭，便于键盘用户
+  useEffect(() => {
+    if (!helpOpen) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setHelpOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [helpOpen])
 
   const saveBest = useCallback((n: number) => {
     setBest((old) => {
@@ -809,7 +835,13 @@ export function BeatsGame() {
       const res = await fetch('/api/beats/leaderboard', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ player: name, score, runId, clientId: beatClientId() }),
+        body: JSON.stringify({
+          player: name,
+          score,
+          assists: { hints: hintsUsed, undos, retries },
+          runId,
+          clientId: beatClientId(),
+        }),
       })
       if (res.status === 422) {
         setBoardError(t('beats.board.rejected'))
@@ -996,6 +1028,16 @@ export function BeatsGame() {
                 <span>{t('beats.best')}</span>
                 <strong>{best}</strong>
               </div>
+              <button
+                type="button"
+                className="beats-help-btn"
+                onClick={() => setHelpOpen(true)}
+                title={t('beats.scoreHelp.button')}
+                aria-label={t('beats.scoreHelp.button')}
+              >
+                <HelpCircle size={15} />
+                <span>{t('beats.scoreHelp.button')}</span>
+              </button>
               {isDaily ? (
                 <>
                   <div>
@@ -1302,6 +1344,7 @@ export function BeatsGame() {
                 {board ? (
                   <>
                     <p className="beats-tip">{t('beats.board.week', { week: board.week })}</p>
+                    <p className="beats-tip">{t('beats.board.effective')}</p>
                     {board.entries.length ? (
                       <ol className="beats-board">
                         {board.entries.map((e) => (
@@ -1375,6 +1418,63 @@ export function BeatsGame() {
           </>
         )}
       </div>
+
+      {helpOpen ? (
+        <div className="beats-modal-backdrop" onClick={() => setHelpOpen(false)}>
+          <div
+            className="beats-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="beats-score-help-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="beats-modal-head">
+              <h3 id="beats-score-help-title">{t('beats.scoreHelp.title')}</h3>
+              <button
+                type="button"
+                className="beats-modal-close"
+                onClick={() => setHelpOpen(false)}
+                aria-label={t('beats.scoreHelp.gotit')}
+              >
+                <X size={17} />
+              </button>
+            </div>
+            <div className="beats-modal-body">
+              <p>{t('beats.scoreHelp.raw')}</p>
+              <p>{t('beats.scoreHelp.effective')}</p>
+              <ul className="beats-retention">
+                {RETENTION_ROWS.map((row) => (
+                  <li key={row.key}>
+                    <span>{t(row.key)}</span>
+                    <strong>{Math.round(row.rate * 100)}%</strong>
+                  </li>
+                ))}
+              </ul>
+              <p>
+                {t('beats.scoreHelp.retentionNote', {
+                  n: Math.round(ASSIST_RETENTION.hint ** 2 * 100),
+                })}
+              </p>
+              <p>{t('beats.scoreHelp.purity')}</p>
+              <h4>{t('beats.scoreHelp.tiers')}</h4>
+              <ul className="beats-tiers">
+                {TIER_ROWS.map((row) => (
+                  <li key={row.tier} className={row.tier === grade.tier ? 'cur' : ''}>
+                    <span>{t(`beats.grade.tier.${row.tier}`)}</span>
+                    <strong>{row.range}</strong>
+                  </li>
+                ))}
+              </ul>
+              <p>{t('beats.scoreHelp.board')}</p>
+            </div>
+            <div className="beats-modal-foot">
+              <button type="button" className="primary-button" onClick={() => setHelpOpen(false)}>
+                {t('beats.scoreHelp.gotit')}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   )
 }

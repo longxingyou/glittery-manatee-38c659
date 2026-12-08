@@ -1,8 +1,9 @@
 /**
  * BeatsBoardDO —— 每周排行榜 + 每日挑战聚合（单实例 SQLite DO）。
  *
- * 周榜只存「周键 + 昵称 + 最高分」，按周一 UTC 换周；旧周数据只保留最近 8 周。
+ * 周榜只存「周键 + 昵称 + 最高有效分」，按周一 UTC 换周；旧周数据只保留最近 8 周。
  * 完整性：开局签发一次性 runId，提交时校验服务端计时与合理性边界，避免直接 POST 刷分。
+ * 排名用有效分（提示/反悔/重试按比例打折），保证零道具的硬核玩家占优。
  * 每日挑战只存「天 + 语言 + 完成数/全对数/胜场/回合」聚合，不存个人数据。
  * 不写 D1/Neon：排行榜与每日统计属于游戏流量，单独用 DO 隔离额度。
  */
@@ -15,6 +16,7 @@ import {
   clampScore,
   isPlausibleScore,
 } from '../src/lib/beats-score.js'
+import { gradeRun } from '../src/lib/beats-grade.js'
 import type { DurableObjectState } from '../src/lib/server-env.js'
 
 function json(data: unknown, status = 200): Response {
@@ -26,6 +28,12 @@ export const weekKey = utcWeekKey
 
 function validClient(raw: unknown): string | null {
   return isClientId(raw) ? raw : null
+}
+
+/** 辅助次数清洗：与客户端/分享评价保持同一 0–99 边界 */
+function assistCount(raw: unknown): number {
+  const n = Math.floor(Number(raw) || 0)
+  return Math.max(0, Math.min(99, n))
 }
 
 interface ScoreRow {
@@ -113,7 +121,14 @@ export class BeatsBoardDO {
     }
 
     if (url.pathname === '/submit' && request.method === 'POST') {
-      let body: { player?: unknown; score?: unknown; week?: unknown; runId?: unknown; clientId?: unknown }
+      let body: {
+        player?: unknown
+        score?: unknown
+        assists?: unknown
+        week?: unknown
+        runId?: unknown
+        clientId?: unknown
+      }
       try {
         body = (await request.json()) as typeof body
       } catch {
@@ -134,16 +149,24 @@ export class BeatsBoardDO {
       const now = Date.now()
       const elapsed = now - run.started_at
       if (elapsed > RUN_TTL_MS) return json({ ok: false, error: 'expired' }, 422)
+      // 合理性仍按原始连击校验（有效分只会更低）
       if (!isPlausibleScore(score, elapsed)) return json({ ok: false, error: 'implausible' }, 422)
 
       const rawWeek = typeof body.week === 'string' ? body.week : ''
       const week = /^\d{4}-\d{2}-\d{2}$/.test(rawWeek) ? rawWeek : weekKey()
 
+      const assistsRaw = (body.assists && typeof body.assists === 'object' ? body.assists : {}) as Record<string, unknown>
+      const effectiveScore = gradeRun(score, {
+        hints: assistCount(assistsRaw.hints),
+        undos: assistCount(assistsRaw.undos),
+        retries: assistCount(assistsRaw.retries),
+      }).effectiveScore
+
       // 只有刷新个人最好成绩才写；重复提交更低分不产生写入
       const existing = sql.exec('SELECT score FROM scores WHERE week = ? AND player = ?', week, player).toArray()[0] as
         | { score: number }
         | undefined
-      if (existing && score <= existing.score) {
+      if (existing && effectiveScore <= existing.score) {
         return json({ ok: true, board: this.board(week, 20), skipped: true })
       }
 
@@ -154,7 +177,7 @@ export class BeatsBoardDO {
            updated_at = CASE WHEN excluded.score > scores.score THEN excluded.updated_at ELSE scores.updated_at END`,
         week,
         player,
-        score,
+        effectiveScore,
         now,
       )
       // 清理 8 周前的数据，避免表无限增长

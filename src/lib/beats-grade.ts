@@ -47,8 +47,8 @@ export interface RunGrade {
   variant: number
 }
 
-/** 从高到低匹配，第一个满足 min 的档位生效 */
-const TIERS: Array<{ tier: GradeTier; min: number }> = [
+/** 从高到低匹配，第一个满足 min 的档位生效；导出给分数说明弹窗复用 */
+export const GRADE_TIERS: ReadonlyArray<{ tier: GradeTier; min: number }> = [
   { tier: 'singularity', min: 55 },
   { tier: 'cosmic', min: 45 },
   { tier: 'transcendent', min: 36 },
@@ -91,7 +91,7 @@ export function gradeRun(score: number, assists: RunAssists = {}, seed = ''): Ru
   const effectiveScore = Math.max(0, Math.floor(safeScore * retention + 1e-9))
   const penalty = safeScore - effectiveScore
 
-  const matched = TIERS.find((entry) => effectiveScore >= entry.min) ?? TIERS[TIERS.length - 1]!
+  const matched = GRADE_TIERS.find((entry) => effectiveScore >= entry.min) ?? GRADE_TIERS[GRADE_TIERS.length - 1]!
   const variant = ((hash32(`${seed}|${safeScore}|${penalty}`) % CAPTION_VARIANTS) + 1) as 1 | 2 | 3
   // 含金量 = 有效分占原始分的比例；0 连击没有“含金量”可言
   const purity = safeScore === 0 ? 0 : Math.max(0, Math.min(100, Math.round((effectiveScore / safeScore) * 100)))

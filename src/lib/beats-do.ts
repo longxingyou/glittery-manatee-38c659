@@ -158,7 +158,15 @@ export async function boardTop(env: Partial<ServerEnv>, limit = 20): Promise<Boa
 
 export async function boardSubmit(
   env: Partial<ServerEnv>,
-  input: { player: string; score: number; runId: string; clientId: string; week?: string },
+  input: {
+    player: string
+    score: number
+    /** 本局辅助次数：榜单按有效分排名 */
+    assists?: { hints?: number; undos?: number; retries?: number }
+    runId: string
+    clientId: string
+    week?: string
+  },
 ): Promise<BoardData | null> {
   const stub = boardStub(env)
   if (!stub) return null

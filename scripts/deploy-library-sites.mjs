@@ -75,6 +75,7 @@ const CUSTOM_DOMAINS = {
   'sg-lib-12-mit-ocw-3-032': 'mit-3-032.loong.me.uk',
   'sg-lib-13-mit-ocw-3-063': 'mit-3-063.loong.me.uk',
   'sg-lib-14-public': 'awesome-russian.loong.me.uk',
+  'sg-lib-15-mit-ocw-es-258': 'mit-es-258.loong.me.uk',
   'sg-lib-15-html': 'python-chem.loong.me.uk',
   'sg-lib-16-pennstate-matse202': 'pennstate-matse202.loong.me.uk',
 }

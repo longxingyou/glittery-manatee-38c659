@@ -58,7 +58,6 @@ type Engine = {
   score: number
   bonus: number
   speed: number
-  speedScale: number
   y: number
   vy: number
   jumps: number
@@ -85,24 +84,25 @@ const WORLD_H = 300
 const GROUND_Y = 60
 
 const CAT_X = 108
-/** 猫的字符画宽度（7 字符）用于换算视觉宽度；判定盒取其 80% 居中 */
-const CAT_SPRITE_CHARS = 7
+/** 固定判定盒：不随屏幕宽高比变化，手机和电脑的碰撞时机一致 */
+const CAT_BOX_X = CAT_X + 8
+const CAT_BOX_W = 80
 const CAT_H = 54
 const CAT_DUCK_H = 30
 
 const GRAVITY = 1900
-const JUMP_V = 620
-const DOUBLE_JUMP_V = 520
+const JUMP_V = 560
+const DOUBLE_JUMP_V = 480
 const FAST_FALL_V = -1150
 const JUMP_BUFFER = 0.12
 
-const START_SPEED = 380
-const MAX_SPEED = 900
-const ACCEL = 7
+const START_SPEED = 420
+const MAX_SPEED = 1000
+const ACCEL = 9
 const CLEAR_TIME = 2.2
 const RESTART_DELAY = 450
 const COMBO_WINDOW = 2.4
-const SHIELD_COST = 8
+const SHIELD_COST = 12
 const STEP = 1 / 120
 
 const BEST_KEY = 'sg:cabin-runner-best'
@@ -233,7 +233,6 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
     score: 0,
     bonus: 0,
     speed: START_SPEED,
-    speedScale: typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches ? 0.9 : 1,
     y: 0,
     vy: 0,
     jumps: 0,
@@ -248,7 +247,7 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
     invuln: 0,
     milestone: 0,
     spawnTimer: CLEAR_TIME,
-    tokenTimer: 4.5,
+    tokenTimer: 8,
     nextId: 1,
     history: [],
     cause: '',
@@ -259,10 +258,7 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
   const mutedRef = React.useRef(muted)
   const deadAtRef = React.useRef(0)
   const catRef = React.useRef<HTMLPreElement | null>(null)
-  const stageRef = React.useRef<HTMLDivElement | null>(null)
   const shadowRef = React.useRef<HTMLSpanElement | null>(null)
-  /** 判定盒随舞台宽高比换算，确保和字符画视觉宽度一致 */
-  const catBoxRef = React.useRef({ x: CAT_X + 8, w: 72 })
   const scoreRef = React.useRef<HTMLElement | null>(null)
   const speedRef = React.useRef<HTMLElement | null>(null)
   const hazardEls = React.useRef(new Map<number, HTMLSpanElement>())
@@ -293,25 +289,6 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
       best: record.date === today ? record.best : 0,
       streak: record.last === today || record.last === shiftDay(today, -1) ? record.streak : 0,
     })
-  }, [])
-
-  // 舞台宽高比变化时重算猫的判定宽度：字体按高度缩放，而世界横坐标按宽度换算，
-  // 手机窄屏上猫会显得更「宽」，判定盒必须跟着走，否则会出现看得见却撞不到的情况。
-  React.useEffect(() => {
-    const el = stageRef.current
-    if (!el) return
-    const measure = () => {
-      const height = el.clientHeight || 300
-      const width = el.clientWidth || 820
-      const fontSize = Math.min(20, Math.max(10, height * 0.056))
-      const spritePx = fontSize * 0.6 * CAT_SPRITE_CHARS
-      const spriteWorld = (spritePx / width) * WORLD_W
-      catBoxRef.current = { x: CAT_X + spriteWorld * 0.1, w: spriteWorld * 0.8 }
-    }
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(el)
-    return () => observer.disconnect()
   }, [])
 
   // ── 合成音效：只在用户手势后创建 AudioContext，音量压得很低 ──
@@ -405,7 +382,7 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
     s.invuln = 0
     s.milestone = 0
     s.spawnTimer = CLEAR_TIME
-    s.tokenTimer = 4.5
+    s.tokenTimer = 8
     s.nextId = 1
     s.history = []
     s.cause = ''
@@ -551,10 +528,10 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
     }
 
     const spawnHazard = (s: Engine) => {
-      const flyerAllowed = s.time > 12 && s.speed > 600
+      const flyerAllowed = s.time > 10 && s.speed > 540
       let spec: HazardSpec
-      if (flyerAllowed && Math.random() < 0.22) {
-        spec = FLYERS[Math.random() < 0.65 ? 0 : 1] ?? FLYERS[0]!
+      if (flyerAllowed && Math.random() < 0.26) {
+        spec = FLYERS[Math.random() < 0.6 ? 0 : 1] ?? FLYERS[0]!
       } else {
         spec = pickGround(s)
       }
@@ -572,12 +549,11 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
       s.hazards.push(hazard)
       sceneDirty = true
 
-      // 地面障碍上方挂一条「跳跃弧线」金币：两侧低、中间高，正好落在猫的跳跃轨迹上。
-      if (hazard.kind === 'ground' && Math.random() < 0.6) {
+      // 金币变稀疏：只有部分障碍带一对 `{ }`，且左右分开，不再三枚挤在一起。
+      if (hazard.kind === 'ground' && Math.random() < 0.3) {
         const center = hazard.x + hazard.w / 2
-        // 弧线压得比之前更平：普通按键也能一次吃满三枚。
-        const arc: Array<[number, number]> = [[-34, 76], [0, 92], [34, 76]]
-        for (const [dx, dy] of arc) {
+        const pair: Array<[number, number]> = [[-36, 76], [36, 76]]
+        for (const [dx, dy] of pair) {
           s.tokens.push({
             id: s.nextId++,
             x: center + dx,
@@ -596,8 +572,10 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
     }
 
     const spawnGroundToken = (s: Engine) => {
-      if (s.hazards.some((hazard) => hazard.x > WORLD_W - 150)) {
-        s.tokenTimer = 0.6
+      // 附近既有障碍又有金币时直接让路，避免金币扎堆。
+      if (s.hazards.some((hazard) => hazard.x > WORLD_W - 150)
+        || s.tokens.some((token) => token.x > WORLD_W - 170)) {
+        s.tokenTimer = 0.8
         return
       }
       s.tokens.push({
@@ -607,14 +585,14 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
         label: TOKEN_LABELS[Math.floor(Math.random() * TOKEN_LABELS.length)] ?? '{ }',
         taken: false,
       })
-      s.tokenTimer = 6 + Math.random() * 4
+      s.tokenTimer = 9 + Math.random() * 5
       sceneDirty = true
     }
 
     const step = (dt: number) => {
       const s = stateRef.current
       s.time += dt
-      s.speed = Math.min(MAX_SPEED, START_SPEED + s.time * ACCEL) * s.speedScale
+      s.speed = Math.min(MAX_SPEED, START_SPEED + s.time * ACCEL)
       s.dist += s.speed * dt
 
       if (s.invuln > 0) s.invuln = Math.max(0, s.invuln - dt)
@@ -657,9 +635,9 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
       }
 
       const catBox = {
-        x: catBoxRef.current.x,
+        x: CAT_BOX_X,
         y: s.y,
-        w: catBoxRef.current.w,
+        w: CAT_BOX_W,
         h: s.ducking ? CAT_DUCK_H : CAT_H,
       }
 
@@ -906,7 +884,6 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
         </div>
 
         <div
-          ref={stageRef}
           className={`cabin-runner-stage${hit ? ' is-hit' : ''}`}
           onPointerDown={(event) => {
             if ((event.target as HTMLElement).closest('button')) return

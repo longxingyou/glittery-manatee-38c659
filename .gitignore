@@ -27,6 +27,7 @@ ca/
 cache/
 .cache/
 scripts/screenshots/
+.screenshots/
 debug-dsh-api-timeouts.md
 _tmp_*.py
 *.exe

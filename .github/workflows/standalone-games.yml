@@ -41,6 +41,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - uses: pnpm/action-setup@v4
 
       - name: Resolve latest stable release and deployed version
         id: check
@@ -91,7 +92,7 @@ jobs:
     name: Cataclysm DDA
     if: github.event_name == 'schedule' || github.event.inputs.game == 'all' || github.event.inputs.game == 'cdda'
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 240
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
@@ -99,6 +100,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - uses: pnpm/action-setup@v4
 
       - name: Resolve latest stable release and deployed version
         id: check

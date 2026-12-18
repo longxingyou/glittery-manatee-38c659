@@ -15,8 +15,26 @@ import {
 } from 'lucide-react'
 
 import { CabinCat3D } from '@/components/cabin-cat-3d'
+import { CabinCatPixel } from '@/components/cabin-cat-pixel'
+import { CabinHack } from '@/components/cabin-hack'
+import { CabinLifePanel } from '@/components/cabin-life-panel'
 import { CabinRunner } from '@/components/cabin-runner'
 import { PdfViewer } from '@/components/pdf-viewer'
+import {
+  applyFortuneBuff,
+  brewTea,
+  feedMiso,
+  loadCabinLife,
+  patMiso,
+  pinNote,
+  recordLoafRun,
+  saveCabinLife,
+  settleCabinLife,
+  upgradeCabinLife,
+  type CabinLifeActionResult,
+  type CabinLifeState,
+  type CabinLifeUpgradeKey,
+} from '@/lib/cabin-life'
 import { useT } from '@/lib/i18n'
 import { publicServerFns } from '@/components/public-fns'
 import { collectionsToGroups, mergeStaticPosts, type CollectionLike } from '@/lib/series'
@@ -35,7 +53,7 @@ import { formatBytes, type PostData } from '@/lib/utils'
 
 type Phase = 'dawn' | 'day' | 'dusk' | 'night'
 type Weather = 'clear' | 'rain' | 'snow'
-type Tab = 'books' | 'library' | 'pet' | 'fortune' | 'note'
+type Tab = 'books' | 'library' | 'pet' | 'life' | 'fortune' | 'hack' | 'note'
 type CatMood = 'idle' | 'walk' | 'sleep' | 'purr' | 'owo' | 'poke' | 'cry' | 'sad'
 
 
@@ -169,12 +187,12 @@ function libNodeAt(root: FolderNode, path: string[]) {
 const PHASES: Phase[] = ['dawn', 'day', 'dusk', 'night']
 const WEATHERS: Weather[] = ['clear', 'rain', 'snow']
 const NOTE_KEY = 'sg:cabin-note'
-const TABS: Tab[] = ['books', 'library', 'pet', 'fortune', 'note']
+const TABS: Tab[] = ['books', 'library', 'pet', 'life', 'fortune', 'hack', 'note']
 
 const COMMANDS = [
   'help', 'ls', 'open', 'books', 'library', 'fortune', 'weather', 'time',
-  'lamp', 'sound', 'zen', 'note', 'pet', 'cat', 'feed',
-  'owo', 'qwq', 'debug', 'game', 'nyan', 'matrix', 'sl', 'cowsay',
+  'lamp', 'sound', 'zen', 'note', 'pet', 'cat', 'feed', 'life', 'loaf', 'diary', 'pin',
+  'hack', 'gate', 'owo', 'qwq', 'debug', 'game', 'nyan', 'matrix', 'sl', 'cowsay',
   'neofetch', 'clear', 'reset', 'whoami', 'sudo', 'exit',
   'pwd', 'cd', 'echo', 'date', 'uptime', 'uname', 'history',
   'rm', 'vim', 'vi', 'nvim', 'git', 'man', 'ping', 'curl', 'coffee', 'tea', 'top',
@@ -387,6 +405,8 @@ export function ReadingCabin() {
   const [clock, setClock] = React.useState('--:--')
 
   const [catMood, setCatMood] = React.useState<CatMood>('idle')
+  const [catView, setCatView] = React.useState<'pixel' | '3d'>('pixel')
+  const [teaSignal, setTeaSignal] = React.useState(0)
   const [catX, setCatX] = React.useState(62)
   const [catBlink, setCatBlink] = React.useState(false)
   const [purring, setPurring] = React.useState(false)
@@ -396,6 +416,11 @@ export function ReadingCabin() {
   const [catVisits, setCatVisits] = React.useState(1)
   const [catFedToday, setCatFedToday] = React.useState(false)
   const [catReady, setCatReady] = React.useState(false)
+
+  const [life, setLife] = React.useState<CabinLifeState | null>(null)
+  const [lifeEventId, setLifeEventId] = React.useState<string | null>(null)
+  const [lifeNotice, setLifeNotice] = React.useState('')
+  const [hackCompleted, setHackCompleted] = React.useState(false)
 
   const inputRef = React.useRef<HTMLInputElement>(null)
   const noteRef = React.useRef<HTMLTextAreaElement>(null)
@@ -424,6 +449,10 @@ export function ReadingCabin() {
   const catMemory = React.useRef<CatMemory>({ pets: 0, visits: 0, first: '', seen: '', fed: '' })
   const catLoaded = React.useRef(false)
   const greetRef = React.useRef('')
+  const lifeRef = React.useRef<CabinLifeState | null>(null)
+  const lifeLoaded = React.useRef(false)
+  const lifeNoticeTimer = React.useRef(0)
+  const todayKey = localDayKey()
 
   const load = React.useCallback(async () => {
     setFailed(false)
@@ -507,6 +536,22 @@ export function ReadingCabin() {
       writeCatMemory(memory)
     }
   }, [catReady])
+
+  // 《miso 的小屋》：读取本地生活状态并结算离线（最多 8 小时，不扣好感）。
+  React.useEffect(() => {
+    if (lifeLoaded.current) return
+    lifeLoaded.current = true
+    const now = Date.now()
+    const stored = loadCabinLife(null, now)
+    const settled = settleCabinLife(stored, now, {
+      phase: phaseFromHour(new Date(now).getHours()),
+      weather: 'clear',
+    })
+    lifeRef.current = settled.state
+    setLife(settled.state)
+    saveCabinLife(settled.state)
+    if (settled.returnedEventId) setLifeEventId(settled.returnedEventId)
+  }, [])
 
   React.useEffect(() => {
     const tick = () => {
@@ -989,8 +1034,18 @@ export function ReadingCabin() {
     setFortune(null)
     setRolling(true)
     fortuneTimer.current = window.setTimeout(() => {
-      setFortune(posts[Math.floor(Math.random() * posts.length)] ?? null)
+      const picked = posts[Math.floor(Math.random() * posts.length)] ?? null
+      setFortune(picked)
       setRolling(false)
+      if (picked && lifeRef.current) {
+        const current = lifeRef.current
+        const next = applyFortuneBuff(current, picked.slug, Date.now())
+        if (next !== current) {
+          lifeRef.current = next
+          setLife(next)
+          saveCabinLife(next)
+        }
+      }
     }, 620)
   }
 
@@ -1002,9 +1057,145 @@ export function ReadingCabin() {
     return t(keys[index] ?? keys[0] ?? '')
   }
 
+  // ── 《miso 的小屋》日常层：所有变更走纯函数，再写回 localStorage ──
+  const commitLife = React.useCallback((next: CabinLifeState) => {
+    lifeRef.current = next
+    setLife(next)
+    saveCabinLife(next)
+  }, [])
+
+  const flashLifeNotice = React.useCallback((message: string) => {
+    setLifeNotice(message)
+    if (lifeNoticeTimer.current) window.clearTimeout(lifeNoticeTimer.current)
+    lifeNoticeTimer.current = window.setTimeout(() => setLifeNotice(''), 4200)
+  }, [])
+
+  const lifeReason = React.useCallback((reason?: string) => t(`cabin.life.reason.${reason ?? 'already'}`), [t])
+
+  const doFeed = (): CabinLifeActionResult => {
+    const now = Date.now()
+    const current = lifeRef.current ?? loadCabinLife(null, now)
+    const result = feedMiso(current, now)
+    if (!result.ok) {
+      flashLifeNotice(lifeReason(result.reason))
+      return result
+    }
+    commitLife(result.state)
+    const today = localDayKey(new Date(now))
+    const memory = catMemory.current
+    if (memory.fed !== today) {
+      memory.fed = today
+      writeCatMemory(memory)
+    }
+    setCatFedToday(true)
+    setFish({ id: now, x: 18 + Math.random() * 64 })
+    setBubble(t('cabin.pet.nom'))
+    if (bubbleTimer.current) window.clearTimeout(bubbleTimer.current)
+    bubbleTimer.current = window.setTimeout(() => setBubble(''), 1900)
+    flashLifeNotice(t('cabin.life.notice.fed'))
+    return result
+  }
+
+  const doTea = (): CabinLifeActionResult => {
+    const now = Date.now()
+    const current = lifeRef.current ?? loadCabinLife(null, now)
+    const result = brewTea(current, now)
+    if (!result.ok) {
+      flashLifeNotice(lifeReason(result.reason))
+      return result
+    }
+    commitLife(result.state)
+    setTeaSignal((value) => value + 1)
+    setBubble(t('cabin.pet.line.4'))
+    if (bubbleTimer.current) window.clearTimeout(bubbleTimer.current)
+    bubbleTimer.current = window.setTimeout(() => setBubble(''), 1900)
+    flashLifeNotice(t('cabin.life.notice.tea'))
+    return result
+  }
+
+  const doPinNote = (): CabinLifeActionResult => {
+    const now = Date.now()
+    const current = lifeRef.current ?? loadCabinLife(null, now)
+    const result = pinNote(current, note, now)
+    if (!result.ok) {
+      flashLifeNotice(lifeReason(result.reason))
+      return result
+    }
+    commitLife(result.state)
+    saveLocalState(NOTE_KEY, note)
+    setNoteSaved(true)
+    flashLifeNotice(t('cabin.life.notice.note'))
+    return result
+  }
+
+  const doUpgrade = (key: CabinLifeUpgradeKey): CabinLifeActionResult => {
+    const now = Date.now()
+    const current = lifeRef.current ?? loadCabinLife(null, now)
+    const result = upgradeCabinLife(current, key, now)
+    if (!result.ok) {
+      flashLifeNotice(lifeReason(result.reason))
+      return result
+    }
+    commitLife(result.state)
+    flashLifeNotice(t('cabin.life.notice.upgrade', {
+      name: t(`cabin.life.upgrade.${key}`),
+      level: result.state.upgrades[key],
+    }))
+    return result
+  }
+
+  const handleRunnerFinish = React.useCallback((score: number, fishCaught: number) => {
+    const current = lifeRef.current ?? loadCabinLife()
+    const result = recordLoafRun(current, score, Date.now(), fishCaught)
+    commitLife(result.state)
+    if (result.total > 0) {
+      const parts = (['fish', 'tea', 'paper'] as const)
+        .filter((key) => result.gained[key] > 0)
+        .map((key) => `${result.gained[key]} ${t(`cabin.life.res.${key}`)}`)
+        .join(' · ')
+      flashLifeNotice(t('cabin.life.notice.loaf', { n: result.total, detail: parts }))
+      setOut([`loaf run: score ${score}${fishCaught > 0 ? ` · fish ${fishCaught}` : ''} · +${parts}`])
+    }
+  }, [commitLife, flashLifeNotice, t])
+
+  const selectCatView = (view: 'pixel' | '3d') => {
+    setCatView(view)
+    try { window.localStorage.setItem('sg.cabin.cat.view', view) } catch { /* 隐私模式忽略 */ }
+  }
+
+  React.useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem('sg.cabin.cat.view')
+      if (saved === 'pixel' || saved === '3d') setCatView(saved)
+    } catch { /* 隐私模式忽略 */ }
+  }, [])
+
+  const toggleCatNap = () => {
+    const fallingAsleep = catMood !== 'sleep'
+    setCatMood(fallingAsleep ? 'sleep' : 'idle')
+    setFace(null)
+    if (fallingAsleep) {
+      setPurring(false)
+      if (petTimer.current) window.clearTimeout(petTimer.current)
+    }
+  }
+
+  const hoverCat = (hovering: boolean) => {
+    if (hovering) {
+      if (!purring && face !== 'cry' && face !== 'sad') setFace('owo')
+    } else if (face === 'owo') {
+      setFace(null)
+    }
+  }
+
   const petCat = () => {
     const now = Date.now()
     lastActivity.current = now
+    const currentLife = lifeRef.current
+    if (currentLife) {
+      const patted = patMiso(currentLife, now)
+      if (patted !== currentLife) commitLife(patted)
+    }
     setFace(null)
     if (now - pokeAt.current < 1400) pokeCount.current += 1
     else pokeCount.current = 1
@@ -1280,7 +1471,11 @@ export function ReadingCabin() {
           '  pet | cat .......... pet miso',
           '  cat --faces ........ kaomoji moods',
           '  game ............... loaf run mini-game',
-          '  feed ............... drop a fish for miso',
+          '  feed ............... give miso a fish (daily life)',
+          '  life | loaf ........ miso daily life & resources',
+          '  diary .............. recent miso diary',
+          '  pin ................ pin today note (1 paper)',
+          '  hack | gate ........ hack the cabin puzzle',
           '  note [text] ........ scratchpad / append',
           '  weather|time|lamp|sound  toggle ambience',
           '  nyan|matrix|sl|cowsay .... linux classics',
@@ -1319,6 +1514,35 @@ export function ReadingCabin() {
       case 'fortune':
         rollFortune()
         say('$ fortune --from ~/cabin/books')
+        break
+      case 'life':
+      case 'loaf': {
+        setTab('life')
+        const current = lifeRef.current
+        if (!current) { say('loading ~/cabin/miso-life ...'); break }
+        say(
+          `miso life: fish ${current.counters.fish} · tea ${current.counters.tea} · paper ${current.counters.paper} · bond ${current.counters.affection}%`,
+          `today: feed ${current.daily.fedDay === todayKey ? 'done' : 'todo'} · tea ${current.daily.teaDay === todayKey ? 'done' : 'todo'} · note ${current.daily.noteDay === todayKey ? 'done' : 'todo'}`,
+        )
+        break
+      }
+      case 'diary': {
+        setTab('life')
+        const current = lifeRef.current
+        if (!current || current.diary.length === 0) { say('miso diary is empty.'); break }
+        say(...current.diary.slice(-8).reverse().map((entry) => `  ${entry.day}  ${t(`cabin.life.event.${entry.eventId}`)}`))
+        break
+      }
+      case 'pin': {
+        const result = doPinNote()
+        if (result.ok) say('note pinned on the board. miso will step on it tomorrow.')
+        else say(`pin: ${lifeReason(result.reason)}`)
+        break
+      }
+      case 'hack':
+      case 'gate':
+        setTab('hack')
+        say(hackCompleted ? 'opened ~/cabin/gate — access already granted.' : 'connecting to ~/cabin/gate ...')
         break
       case 'weather': {
         if (WEATHERS.includes(arg as Weather)) {
@@ -1439,9 +1663,9 @@ export function ReadingCabin() {
         say('miso purrs.')
         break
       case 'feed': {
-        setFish({ id: Date.now(), x: 18 + Math.random() * 64 })
-        setBubble(t('cabin.pet.fish'))
-        say('dropped a fish on the floor.')
+        const result = doFeed()
+        if (result.ok) say('dropped a fish on the floor. miso approves.')
+        else say(`feed: ${lifeReason(result.reason)}`)
         break
       }
       case 'neofetch':
@@ -1547,9 +1771,12 @@ export function ReadingCabin() {
       case 'coffee':
         say("HTTP 418 I'm a teapot. try 'tea'.")
         break
-      case 'tea':
-        say('brewing… ☕', 'miso approves.')
+      case 'tea': {
+        const result = doTea()
+        if (result.ok) say('brewing… miso approves.')
+        else say(`tea: ${lifeReason(result.reason)}`)
         break
+      }
       case 'top':
         say('PID   USER      %CPU  COMMAND', '1     visitor   12.0  reading', '42    miso      99.0  sleeping')
         break
@@ -1562,7 +1789,9 @@ export function ReadingCabin() {
         setOut(['view reset.'])
         break
       case 'whoami':
-        say('visitor@admin-preview — keeper of the cabin.')
+        say(hackCompleted
+          ? 'visitor@admin-preview — keeper of the cabin. (cabin gate verified)'
+          : 'visitor@admin-preview — keeper of the cabin.')
         break
       case 'sudo': {
         const rest = parts.slice(1).join(' ').toLowerCase()
@@ -1650,18 +1879,26 @@ export function ReadingCabin() {
   const ghost = input && !input.includes(' ')
     ? COMMANDS.find((command) => command.startsWith(input.trim()) && command !== input.trim())
     : undefined
+  const fortuneTodayBuff = life?.daily.fortuneBuff?.day === todayKey ? life.daily.fortuneBuff.kind : null
+  const teaBuffActive = life?.daily.teaDay === todayKey
 
   const paletteEntries: PaletteEntry[] = [
     { group: 'view', label: 'books', hint: '0', run: () => setTab('books') },
     { group: 'view', label: 'library', hint: '1', run: () => setTab('library') },
     { group: 'view', label: 'pet miso', hint: '2', run: () => setTab('pet') },
-    { group: 'view', label: 'fortune', hint: '3', run: () => rollFortune() },
-    { group: 'view', label: 'note', hint: '4', run: () => setTab('note') },
+    { group: 'view', label: 'miso life', hint: '3', run: () => setTab('life') },
+    { group: 'view', label: 'fortune', hint: '4', run: () => rollFortune() },
+    { group: 'view', label: 'hack the cabin', hint: '5', run: () => setTab('hack') },
+    { group: 'view', label: 'note', hint: '6', run: () => setTab('note') },
     { group: 'action', label: 'ls', hint: 'list collections', run: () => runCommand('ls') },
     { group: 'action', label: 'open 1', hint: 'first collection', run: () => runCommand('open 1') },
     { group: 'action', label: 'fortune', hint: 'draw a post', run: () => runCommand('fortune') },
     { group: 'action', label: 'pet', hint: 'pet miso', run: () => runCommand('pet') },
-    { group: 'action', label: 'feed', hint: 'drop a fish', run: () => runCommand('feed') },
+    { group: 'action', label: 'feed', hint: 'give miso a fish', run: () => runCommand('feed') },
+    { group: 'action', label: 'tea', hint: 'brew tea (daily buff)', run: () => runCommand('tea') },
+    { group: 'action', label: 'pin note', hint: 'pin today note', run: () => runCommand('pin') },
+    { group: 'action', label: 'diary', hint: 'miso diary', run: () => runCommand('diary') },
+    { group: 'action', label: 'hack', hint: 'cabin gate puzzle', run: () => runCommand('hack') },
     { group: 'action', label: 'owo', hint: 'say hi to miso', run: () => runCommand('owo') },
     { group: 'action', label: 'debug', hint: 'inspect state', run: () => runCommand('debug') },
     { group: 'fun', label: 'loaf run', hint: 'mini-game', run: () => runCommand('game') },
@@ -1860,6 +2097,24 @@ export function ReadingCabin() {
                 </button>
 
                 <div className="cabin-rail-root">▾ FUN</div>
+                <button
+                  type="button"
+                  className={`cabin-rail-item${tab === 'life' ? ' is-active' : ''}`}
+                  onClick={() => { setTab('life'); focusPromptIfDesktop() }}
+                >
+                  <span className="cabin-rail-glyph">▸</span>
+                  <span className="cabin-rail-name">miso life</span>
+                  <span className="cabin-rail-count">{life ? `${life.counters.affection}%` : '—'}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`cabin-rail-item${tab === 'hack' ? ' is-active' : ''}`}
+                  onClick={() => { setTab('hack'); focusPromptIfDesktop() }}
+                >
+                  <span className="cabin-rail-glyph">▸</span>
+                  <span className="cabin-rail-name">hack gate</span>
+                  <span className="cabin-rail-count">{hackCompleted ? 'ok' : 'lock'}</span>
+                </button>
                 <button type="button" className="cabin-rail-item is-toggle" onClick={() => runCommand('game')}>
                   <span className="cabin-rail-box">▶</span>
                   <span className="cabin-rail-name">loaf run</span>
@@ -2409,10 +2664,39 @@ export function ReadingCabin() {
                 <div className="cabin-term-pane cabin-pet-pane">
                   <div className="cabin-pane-head">
                     <span className="cabin-pane-path">~/cabin/pet/miso</span>
-                    <span className="cabin-pane-meta">{activeMood}</span>
+                    <span className="cabin-pane-meta cabin-cat-view">
+                      <button
+                        type="button"
+                        className={catView === 'pixel' ? 'is-active' : ''}
+                        aria-pressed={catView === 'pixel'}
+                        onClick={() => selectCatView('pixel')}
+                      >
+                        {t('cabin.tui.pet.view.pixel')}
+                      </button>
+                      <button
+                        type="button"
+                        className={catView === '3d' ? 'is-active' : ''}
+                        aria-pressed={catView === '3d'}
+                        onClick={() => selectCatView('3d')}
+                      >
+                        {t('cabin.tui.pet.view.3d')}
+                      </button>
+                      <span className="cabin-cat-view-mood">{activeMood}</span>
+                    </span>
                   </div>
                   <div className="cabin-pet-stage">
-                    <CabinCat3D mood={activeMood} bubble={bubble} onPet={petCat} />
+                    {catView === 'pixel' ? (
+                      <CabinCatPixel
+                        mood={activeMood}
+                        bubble={bubble}
+                        fish={fish}
+                        teaSignal={teaSignal}
+                        onPet={petCat}
+                        onHover={hoverCat}
+                      />
+                    ) : (
+                      <CabinCat3D mood={activeMood} bubble={bubble} onPet={petCat} />
+                    )}
                     <div className="cabin-pet-side">
                       <div className="cabin-meter">
                         <span className="cabin-meter-label">{t('cabin.tui.pet.mood')}</span>
@@ -2431,12 +2715,54 @@ export function ReadingCabin() {
                       </p>
                       <div className="cabin-pet-actions">
                         <button type="button" onClick={petCat}>{t('cabin.cat')}</button>
-                        <button type="button" onClick={() => setCatMood(catMood === 'sleep' ? 'idle' : 'sleep')}>
+                        <button type="button" onClick={toggleCatNap}>
                           {catMood === 'sleep' ? t('cabin.tui.pet.wake') : t('cabin.tui.pet.nap')}
                         </button>
+                        <button type="button" onClick={() => doFeed()}>{t('cabin.pet.quick.feed')}</button>
+                        <button type="button" onClick={() => doTea()}>{t('cabin.pet.quick.tea')}</button>
                       </div>
+                      {hackCompleted && (
+                        <p className="cabin-pet-memory">{t('cabin.hack.reward')}</p>
+                      )}
                     </div>
                   </div>
+                </div>
+              )}
+
+              {tab === 'life' && (
+                life ? (
+                  <CabinLifePanel
+                    state={life}
+                    today={todayKey}
+                    lastEventId={lifeEventId}
+                    notice={lifeNotice}
+                    noteText={note}
+                    onFeed={() => { doFeed(); focusPromptIfDesktop() }}
+                    onTea={() => { doTea(); focusPromptIfDesktop() }}
+                    onPinNote={() => { doPinNote(); focusPromptIfDesktop() }}
+                    onPet={petCat}
+                    onUpgrade={(key) => { doUpgrade(key); focusPromptIfDesktop() }}
+                    onOpenNote={() => { setTab('note'); focusPromptIfDesktop() }}
+                  />
+                ) : (
+                  <div className="cabin-term-pane">
+                    <div className="cabin-pane-head">
+                      <span className="cabin-pane-path">~/cabin/miso-life</span>
+                    </div>
+                    <p className="cabin-pane-empty is-loading">
+                      <span className="cabin-braille" aria-hidden="true">{SPIN_FRAMES[spinFrame]}</span> {t('cabin.life.loading')}
+                    </p>
+                  </div>
+                )
+              )}
+
+              {tab === 'hack' && (
+                <div className="cabin-term-pane cabin-hack-pane">
+                  <div className="cabin-pane-head">
+                    <span className="cabin-pane-path">~/cabin/gate</span>
+                    <span className="cabin-pane-meta">{hackCompleted ? t('cabin.hack.meta.done') : t('cabin.hack.meta')}</span>
+                  </div>
+                  <CabinHack onCompletedChange={setHackCompleted} />
                 </div>
               )}
 
@@ -2459,6 +2785,11 @@ export function ReadingCabin() {
                           {fortune.categories.join(' / ') || 'notes'} · {formatDate(fortune.date)} · {fortune.readingTime} min
                         </p>
                         <p className="cabin-fortune-summary">{fortune.summary}</p>
+                        {fortuneTodayBuff && (
+                          <p className="cabin-fortune-buff">
+                            {t('cabin.fortune.buff', { buff: t(`cabin.life.buff.${fortuneTodayBuff}`) })}
+                          </p>
+                        )}
                         <div className="cabin-fortune-actions">
                           <Link to="/posts/$slug" params={{ slug: fortune.slug }}>
                             open post <ArrowUpRight size={11} />
@@ -2515,7 +2846,7 @@ export function ReadingCabin() {
           <span className="cabin-status-optional">UTF-8</span>
           <span className="cabin-status-optional">LF</span>
           <span className="cabin-status-spacer" />
-          <button type="button" className="cabin-status-btn" onClick={() => setTab('pet')} title={t('cabin.tui.pet.hint')}>3D</button>
+          <button type="button" className="cabin-status-btn" onClick={() => setTab('pet')} title={t('cabin.tui.pet.hint')}>miso</button>
           <button type="button" className="cabin-status-btn is-cat" onClick={petCat} aria-label={t('cabin.cat')}>
             <span className="cabin-status-face" aria-hidden="true">{catFace}</span>
             <span className="cabin-status-mood">miso: {activeMood}</span>
@@ -2558,7 +2889,7 @@ export function ReadingCabin() {
             </button>
           </form>
           <div className="cabin-term-chips">
-            {['ls', 'fortune', 'pet', 'feed', 'nyan', 'note', 'weather', 'help'].map((command) => (
+            {['ls', 'fortune', 'pet', 'feed', 'life', 'hack', 'nyan', 'note', 'weather', 'help'].map((command) => (
               <button
                 key={command}
                 type="button"
@@ -2661,7 +2992,13 @@ export function ReadingCabin() {
           </div>
         )}
 
-        {gameOpen && <CabinRunner onClose={() => setGameOpen(false)} />}
+        {gameOpen && (
+          <CabinRunner
+            onClose={() => setGameOpen(false)}
+            onFinish={handleRunnerFinish}
+            teaBuff={teaBuffActive}
+          />
+        )}
 
         {libraryVideo && (
           <div className="cabin-video-backdrop" onClick={() => setLibraryVideo(null)} role="presentation">
@@ -2788,7 +3125,7 @@ export function ReadingCabin() {
           </div>
         )}
 
-        {tab !== 'pet' && (
+        {tab !== 'pet' && tab !== 'life' && tab !== 'hack' && (
           <div className="cabin-pet-layer" aria-hidden={false}>
             <button
               type="button"

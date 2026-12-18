@@ -6766,6 +6766,10 @@ body.sg-xdnmb-imm .admin-content { padding: 10px 12px 64px; }
 .cabin-runner-hud .is-undo b { color: #e3d18a; }
 .cabin-runner-hud .is-shield b { color: #e3d18a; }
 .cabin-runner-hud .is-combo b { color: #ff9ecb; }
+.cabin-runner-hud .is-daily b { color: #7fc4ff; }
+.cabin-runner-hud .is-fish b { color: #ffb86b; }
+.cabin-runner-hud .is-contract b { color: #7fc4ff; }
+.cabin-runner-hud .is-zoomies b { color: #ffd166; text-shadow: 0 0 8px rgba(255, 193, 94, .55); }
 .cabin-runner-hud-hint {
   margin-left: auto; color: #3d4a5c; white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis;
@@ -6850,6 +6854,12 @@ body.sg-xdnmb-imm .admin-content { padding: 10px 12px 64px; }
   text-shadow: 0 0 8px rgba(227, 209, 138, .7);
   animation: cabin-token-float 1.2s ease-in-out infinite;
 }
+.cabin-runner-token.is-fish {
+  color: #ffb86b; font-weight: 700;
+  font-size: clamp(10px, 3.8cqh, 15px);
+  text-shadow: 0 0 10px rgba(255, 184, 107, .85), 0 0 22px rgba(255, 193, 94, .35);
+  animation: cabin-fish-float 1.05s ease-in-out infinite;
+}
 .cabin-runner-plus {
   position: absolute; z-index: 5; pointer-events: none;
   color: var(--term-green); font: 10px var(--term-mono);
@@ -6866,6 +6876,18 @@ body.sg-xdnmb-imm .admin-content { padding: 10px 12px 64px; }
   pointer-events: none; animation: cabin-toast-in .18s ease;
 }
 .cabin-runner-stage.is-hit { animation: cabin-runner-hit .32s ease; }
+.cabin-runner-stage.is-zoomies {
+  background: radial-gradient(120% 90% at 50% 0%, #161a29 0%, #080b12 60%);
+}
+.cabin-runner-stage.is-zoomies::after {
+  content: ''; position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  background: repeating-linear-gradient(105deg, transparent 0 46px, rgba(255, 193, 94, .085) 46px 50px);
+  animation: cabin-zoom-lines .38s linear infinite;
+}
+.cabin-runner-cat.is-zoomies {
+  color: #ffd166; text-shadow: 0 0 14px rgba(255, 193, 94, .8);
+  animation: cabin-runner-bob .16s steps(2) infinite;
+}
 @keyframes cabin-runner-plus {
   0% { opacity: 0; transform: translateY(4px); }
   20% { opacity: 1; }
@@ -6893,15 +6915,29 @@ body.sg-xdnmb-imm .admin-content { padding: 10px 12px 64px; }
 }
 .cabin-runner-overlay {
   position: absolute; inset: 0; z-index: 4;
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  padding: 6px 10px; overflow-y: auto;
   background: rgba(5, 8, 12, .82); text-align: center;
 }
 .cabin-runner-overlay strong { color: var(--term-text); font-size: 14px; letter-spacing: .12em; }
 .cabin-runner-overlay span { color: var(--term-dim); font-size: 10px; }
 .cabin-runner-overlay .cabin-runner-tip { color: #5b6b7e; font-size: 9px; line-height: 1.5; }
 .cabin-runner-overlay.is-paused { background: rgba(5, 8, 12, .72); }
+.cabin-runner-contracts {
+  display: flex; flex-direction: column; gap: 2px; padding: 4px 9px;
+  border: 1px dashed #2b3b4f; border-radius: 4px; background: rgba(10, 16, 24, .72);
+}
+.cabin-runner-overlay .cabin-runner-contracts span {
+  color: #9fb3c8; font: 9px/1.4 var(--term-mono); text-align: left; white-space: nowrap;
+}
+.cabin-runner-start-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.cabin-runner-btn.is-secondary { border-color: #2f4a6f; background: #0d1622; color: #7fc4ff; }
+.cabin-runner-btn.is-secondary:hover { background: #122033; }
+.cabin-runner-newbest { color: #ffd166; font: 9px var(--term-mono); font-style: normal; letter-spacing: .08em; }
+.cabin-runner-breakdown { color: #9fb3c8 !important; font-size: 9px !important; }
+.cabin-runner-reflect { max-width: 92%; color: #5b6b7e !important; font-size: 9px !important; line-height: 1.5; }
 .cabin-runner-logo {
-  margin: 0 0 4px; color: #7fc4ff; font: 12px/1.1 var(--term-mono);
+  margin: 0; color: #7fc4ff; font: 12px/1.1 var(--term-mono);
   white-space: pre; text-shadow: 0 0 14px rgba(86, 212, 221, .4);
 }
 .cabin-runner-log { color: var(--term-orange) !important; font-size: 9px !important; }
@@ -6931,6 +6967,14 @@ body.sg-xdnmb-imm .admin-content { padding: 10px 12px 64px; }
 @keyframes cabin-token-float {
   0%, 100% { transform: translateY(0); }
   50% { transform: translateY(-4px); }
+}
+@keyframes cabin-fish-float {
+  0%, 100% { transform: translateY(0) rotate(-3deg); }
+  50% { transform: translateY(-5px) rotate(3deg); }
+}
+@keyframes cabin-zoom-lines {
+  from { background-position: 0 0; }
+  to { background-position: -56px 0; }
 }
 .cabin-term-link {
   align-self: flex-start; margin-top: 6px; padding: 3px 9px;
@@ -6985,6 +7029,46 @@ body.sg-xdnmb-imm .admin-content { padding: 10px 12px 64px; }
   display: flex; flex-direction: column; justify-content: center;
   gap: 12px; min-height: 0; max-width: 280px;
 }
+.cabin-cat-view { display: inline-flex; align-items: center; gap: 5px; }
+.cabin-cat-view button {
+  padding: 2px 7px; border: 1px solid #223248; border-radius: 3px;
+  background: #0c141e; color: #6f8198; font: 9px var(--term-mono); cursor: pointer;
+}
+.cabin-cat-view button:hover { color: var(--term-text); border-color: #35506d; }
+.cabin-cat-view button.is-active { border-color: #2f6f4a; background: #0f1a14; color: var(--term-green); }
+.cabin-cat-view-mood { color: #4a5b70; }
+.cabin-cat-pixel {
+  position: relative; width: 100%; aspect-ratio: 16 / 10; min-width: 0; align-self: center;
+  overflow: hidden; border: 1px solid #17212c; border-radius: 6px;
+  background: radial-gradient(80% 70% at 50% 22%, #101a26, #070b10 72%);
+  cursor: pointer; touch-action: manipulation; user-select: none; outline: none;
+  transition: border-color .2s ease, box-shadow .2s ease;
+}
+.cabin-cat-pixel:hover,
+.cabin-cat-pixel:focus-visible {
+  border-color: #2c4f6b;
+  box-shadow: 0 0 0 1px rgba(86, 212, 221, .16), 0 0 26px rgba(86, 212, 221, .08);
+}
+.cabin-cat-pixel canvas {
+  display: block; width: 100%; height: 100%;
+  image-rendering: crisp-edges; image-rendering: pixelated;
+}
+.cabin-cat-pixel::after {
+  content: ''; position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  background: repeating-linear-gradient(0deg, rgba(255, 255, 255, .016) 0 1px, transparent 1px 3px);
+}
+.cabin-cat-pixel-bubble {
+  position: absolute; right: 10px; top: 10px; z-index: 3;
+  max-width: 62%; padding: 5px 9px; border: 1px solid #2b3b4f; border-radius: 5px;
+  background: #0b131c; color: #e8f1fb; font: 11px/1.4 var(--term-mono);
+  white-space: normal; overflow-wrap: anywhere;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .45); pointer-events: none;
+}
+.cabin-cat-pixel-hint {
+  position: absolute; left: 50%; bottom: 8px; z-index: 3; transform: translateX(-50%);
+  max-width: 92%; color: #4a5b70; font-size: 8px; letter-spacing: .1em; line-height: 1.3;
+  text-align: center; text-transform: uppercase; pointer-events: none;
+}
 .cabin-meter { display: grid; grid-template-columns: 56px 1fr 34px; align-items: center; gap: 7px; font-size: 10px; color: var(--term-dim); }
 .cabin-meter-bar { height: 7px; border-radius: 2px; background: #141c27; border: 1px solid #202c3b; overflow: hidden; }
 .cabin-meter-bar i { display: block; height: 100%; background: linear-gradient(90deg, #2f7d4f, #3fb950); transition: width .4s ease; }
@@ -6992,9 +7076,9 @@ body.sg-xdnmb-imm .admin-content { padding: 10px 12px 64px; }
 .cabin-meter-value { text-align: right; color: var(--term-faint); font-size: 9px; }
 .cabin-pet-hint { margin: 0; color: var(--term-faint); font-size: 10px; line-height: 1.6; }
 .cabin-pet-memory { margin: 0; color: var(--term-dim); font-size: 9px; line-height: 1.5; }
-.cabin-pet-actions { display: flex; gap: 6px; }
+.cabin-pet-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .cabin-pet-actions button {
-  flex: 1; padding: 5px 8px; border: 1px solid var(--term-line); border-radius: 4px;
+  padding: 5px 8px; border: 1px solid var(--term-line); border-radius: 4px;
   background: #0d141c; color: var(--term-text); font: 10px var(--term-mono); cursor: pointer;
 }
 .cabin-pet-actions button:hover { border-color: var(--term-green); color: var(--term-green); }
@@ -7456,12 +7540,20 @@ body.sg-xdnmb-imm .admin-content { padding: 10px 12px 64px; }
   .cabin-library-toolbar select { flex: 1 1 120px; max-width: 100%; }
   .cabin-library-static { display: none; }
   .cabin-library-materials { padding: 5px 4px; }
-  .cabin-runner-stage { height: 250px; }
+  .cabin-runner-stage { height: 280px; }
   .cabin-runner-hud-hint { display: none; }
   .cabin-runner-controls span { display: none; }
-  .cabin-pet-stage { grid-template-columns: minmax(0, 1fr); gap: 10px; justify-items: center; align-content: start; align-items: start; }
+  .cabin-pet-pane { overflow-y: auto; overscroll-behavior: contain; }
+  .cabin-pet-stage {
+    flex: none; min-height: 0; grid-template-columns: minmax(0, 1fr); gap: 8px;
+    justify-items: center; align-content: start; align-items: start; padding: 4px 2px 6px;
+  }
   .cabin-cat3d { height: 240px; min-height: 0; }
-  .cabin-pet-side { width: 100%; max-width: none; }
+  .cabin-cat-pixel { width: 100%; max-width: 330px; align-self: start; flex: none; }
+  .cabin-pet-side { width: 100%; max-width: none; gap: 8px; }
+  .cabin-pet-pane .cabin-pet-hint { display: none; }
+  .cabin-pet-actions button { min-height: 44px; }
+  .cabin-cat-view button { min-height: 44px; min-width: 44px; padding: 4px 10px; }
   .cabin-readme { display: none; }
   .cabin-pet-layer { bottom: 150px; height: 88px; }
   .cabin-pet-cat pre { font-size: 11px; }
@@ -7502,10 +7594,16 @@ body.sg-xdnmb-imm .admin-content { padding: 10px 12px 64px; }
   .cabin-reader-label { display: none; }
   .cabin-reader-actions { gap: 6px; }
   .cabin-runner-backdrop { padding: 6px; }
-  .cabin-runner-stage { height: 220px; }
+  .cabin-runner-stage { height: 280px; }
+  .cabin-runner-logo { display: none; }
+  .cabin-runner-overlay { gap: 5px; }
+  .cabin-runner-start-row { width: 100%; }
+  .cabin-runner-start-row .cabin-runner-btn { flex: 1 1 0; min-width: 0; min-height: 44px; }
+  .cabin-runner-overlay .cabin-runner-btn { min-height: 44px; }
   .cabin-runner-hud { font-size: 8px; gap: 8px; padding: 6px 8px; }
   .cabin-runner-head { padding: 7px 8px; }
-  .cabin-runner-controls { gap: 6px; padding: 7px 8px; }
+  .cabin-runner-controls { gap: 6px; padding: 8px; }
+  .cabin-runner-controls .cabin-runner-btn { min-height: 44px; }
   .cabin-runner-btn { flex: 1; }
   .cabin-head p {
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
@@ -7537,7 +7635,10 @@ body.sg-xdnmb-imm .admin-content { padding: 10px 12px 64px; }
   .cabin-runner-code,
   .cabin-runner-ground,
   .cabin-runner-token,
-  .cabin-runner-cat.is-running { animation: none; }
+  .cabin-runner-cat.is-running,
+  .cabin-runner-cat.is-zoomies,
+  .cabin-runner-token.is-fish,
+  .cabin-runner-stage.is-zoomies::after { animation: none; }
   .cabin-pet-cat { transition: none; }
 }
 
@@ -8083,4 +8184,222 @@ body.sg-xdnmb-imm .admin-content { padding: 10px 12px 64px; }
   .lib-reader-label { display: none; }
   .lib-reader-newtab { display: inline-flex; }
   .lib-reader-link { padding: 5px; min-width: 28px; min-height: 28px; justify-content: center; }
+}
+
+/* ── 彩蛋小屋：《miso 的小屋》与《黑进小屋》 ── */
+.cabin-life-pane,
+.cabin-hack-pane { overflow: hidden; }
+.cabin-life-scroll,
+.cabin-hack { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 11px; padding: 2px 4px 8px 2px; scrollbar-width: thin; }
+.cabin-life-scroll::-webkit-scrollbar,
+.cabin-hack::-webkit-scrollbar { width: 6px; }
+.cabin-life-scroll::-webkit-scrollbar-thumb,
+.cabin-hack::-webkit-scrollbar-thumb { background: #223042; border-radius: 3px; }
+
+.cabin-life-hero {
+  display: flex; align-items: stretch; gap: 12px; flex-wrap: wrap;
+  padding: 11px 12px; border: 1px solid var(--term-line); border-radius: 8px;
+  background: linear-gradient(135deg, rgba(86, 212, 221, .045), rgba(240, 136, 62, .035));
+}
+.cabin-life-copy { flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; gap: 5px; justify-content: center; }
+.cabin-life-kicker { margin: 0; color: var(--term-cyan); font-size: 9px; letter-spacing: .08em; text-transform: uppercase; }
+.cabin-life-event { margin: 0; color: var(--term-text); font-size: 12px; line-height: 1.75; }
+.cabin-life-notice { margin: 0; color: var(--term-yellow); font-size: 10.5px; line-height: 1.6; }
+
+.cabin-life-room { display: grid; grid-template-columns: repeat(4, minmax(62px, 1fr)); gap: 5px; flex: 1 1 270px; min-width: 0; }
+.cabin-life-station {
+  display: flex; flex-direction: column; justify-content: space-between; gap: 7px;
+  min-height: 48px; padding: 6px 7px; border: 1px solid var(--term-line); border-radius: 6px;
+  background: #0a0f16; color: var(--term-faint); transition: border-color .2s ease, background .2s ease, color .2s ease;
+}
+.cabin-life-station-name { font-size: 8.5px; line-height: 1.25; color: var(--term-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cabin-life-station-pips { display: flex; gap: 3px; }
+.cabin-life-station-pips i { width: 100%; height: 3px; border-radius: 2px; background: #233042; }
+.cabin-life-station-pips i.on { background: var(--term-green); }
+.cabin-life-station.lv-1 { border-color: #254a36; background: rgba(63, 185, 80, .045); }
+.cabin-life-station.lv-2 { border-color: #2e6047; background: rgba(63, 185, 80, .075); }
+.cabin-life-station.lv-3 { border-color: #3d7d5c; background: rgba(86, 212, 221, .08); box-shadow: inset 0 0 14px rgba(86, 212, 221, .06); }
+.cabin-life-station.lv-1 .cabin-life-station-name,
+.cabin-life-station.lv-2 .cabin-life-station-name,
+.cabin-life-station.lv-3 .cabin-life-station-name { color: var(--term-text); }
+
+.cabin-life-resources { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.cabin-life-res {
+  display: inline-flex; align-items: baseline; gap: 6px; padding: 4px 9px;
+  border: 1px solid var(--term-line); border-radius: 999px; background: #0b1017;
+  font-size: 9.5px; color: var(--term-dim);
+}
+.cabin-life-res b { color: var(--term-text); font-size: 12px; font-weight: 600; }
+.cabin-life-res.is-fish b { color: var(--term-cyan); }
+.cabin-life-res.is-tea b { color: var(--term-yellow); }
+.cabin-life-res.is-paper b { color: var(--term-green); }
+.cabin-life-affection {
+  display: inline-flex; align-items: center; gap: 7px; margin-left: auto;
+  padding: 4px 9px; border: 1px solid var(--term-line); border-radius: 999px;
+  background: #0b1017; font-size: 9.5px; color: var(--term-dim);
+}
+.cabin-life-affection b { color: var(--term-purple); font-size: 11px; }
+.cabin-life-meter { display: inline-block; width: 86px; height: 4px; border-radius: 999px; background: #1e2a3a; overflow: hidden; }
+.cabin-life-meter i { display: block; height: 100%; background: linear-gradient(90deg, var(--term-green), var(--term-cyan)); }
+
+.cabin-life-section { display: flex; flex-direction: column; gap: 8px; padding: 10px 11px; border: 1px solid var(--term-line); border-radius: 8px; background: rgba(10, 14, 20, .55); }
+.cabin-life-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.cabin-life-section-head h3 { margin: 0; color: var(--term-text); font-size: 11px; font-weight: 600; letter-spacing: .03em; }
+.cabin-life-section-head span { color: var(--term-faint); font-size: 9px; line-height: 1.5; }
+
+.cabin-life-actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
+.cabin-life-action {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
+  min-height: 62px; padding: 8px 9px; text-align: left;
+  border: 1px solid var(--term-line); border-radius: 7px; background: #0b1118;
+  color: var(--term-text); font-family: var(--term-mono); cursor: pointer;
+  transition: border-color .16s ease, background .16s ease, transform .16s ease;
+}
+.cabin-life-action:hover:not(:disabled) { border-color: #355068; background: #0f1822; }
+.cabin-life-action:active:not(:disabled) { transform: translateY(1px); }
+.cabin-life-action:disabled { opacity: .48; cursor: default; }
+.cabin-life-action.is-done { border-color: rgba(63, 185, 80, .32); opacity: .72; }
+.cabin-life-action-title { font-size: 10.5px; line-height: 1.35; color: var(--term-text); }
+.cabin-life-action.is-done .cabin-life-action-title { color: var(--term-green); }
+.cabin-life-action-sub { font-size: 8.5px; line-height: 1.5; color: var(--term-faint); }
+.cabin-life-link {
+  align-self: flex-start; padding: 4px 2px; border: 0; background: none;
+  color: var(--term-blue); font: 9.5px var(--term-mono); cursor: pointer;
+}
+.cabin-life-link:hover { color: var(--term-cyan); text-decoration: underline; }
+.cabin-life-buffs { display: flex; flex-wrap: wrap; gap: 6px; }
+.cabin-life-buff {
+  display: inline-flex; align-items: center; padding: 3px 8px; border-radius: 4px;
+  border: 1px solid rgba(86, 212, 221, .28); background: rgba(86, 212, 221, .06);
+  color: var(--term-cyan); font-size: 9px; line-height: 1.5;
+}
+
+.cabin-life-upgrades { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+.cabin-life-upgrade {
+  display: flex; flex-direction: column; gap: 5px; padding: 8px 9px;
+  border: 1px solid var(--term-line); border-radius: 7px; background: #0b1118;
+}
+.cabin-life-upgrade.lv-1 { border-color: #244334; }
+.cabin-life-upgrade.lv-2 { border-color: #2c5942; }
+.cabin-life-upgrade.lv-3 { border-color: #3a7758; }
+.cabin-life-upgrade-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cabin-life-upgrade-name { color: var(--term-text); font-size: 10.5px; }
+.cabin-life-upgrade-level { color: var(--term-green); font-size: 9px; }
+.cabin-life-upgrade-desc { margin: 0; color: var(--term-dim); font-size: 9px; line-height: 1.6; flex: 1; }
+.cabin-life-upgrade-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.cabin-life-cost { color: var(--term-yellow); font-size: 8.5px; line-height: 1.4; }
+.cabin-life-loaf { margin: 0; color: var(--term-faint); font-size: 9px; line-height: 1.5; }
+
+.cabin-life-btn,
+.cabin-hack-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  min-height: 30px; padding: 5px 11px; border: 1px solid var(--term-line); border-radius: 5px;
+  background: #0d131b; color: var(--term-text); font: 10px var(--term-mono); cursor: pointer;
+  white-space: nowrap; transition: border-color .16s ease, color .16s ease, background .16s ease;
+}
+.cabin-life-btn:hover:not(:disabled),
+.cabin-hack-btn:hover:not(:disabled) { border-color: var(--term-green); color: var(--term-green); }
+.cabin-life-btn:disabled,
+.cabin-hack-btn:disabled { opacity: .42; cursor: default; }
+.cabin-hack-btn.is-primary { border-color: rgba(63, 185, 80, .55); background: rgba(63, 185, 80, .1); color: var(--term-green); }
+.cabin-hack-btn.is-danger { border-color: rgba(240, 136, 62, .55); background: rgba(240, 136, 62, .08); color: var(--term-orange); }
+
+.cabin-life-diary { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; max-height: 170px; overflow-y: auto; }
+.cabin-life-diary li { display: flex; gap: 9px; padding: 4px 2px; border-bottom: 1px dashed rgba(30, 41, 55, .7); font-size: 9.5px; line-height: 1.6; }
+.cabin-life-diary li:last-child { border-bottom: 0; }
+.cabin-life-diary-day { flex: none; color: var(--term-faint); font-size: 8.5px; padding-top: 1px; }
+.cabin-life-diary-text { color: var(--term-dim); }
+.cabin-life-diary-empty { margin: 0; color: var(--term-faint); font-size: 9.5px; }
+
+.cabin-fortune-buff { margin: 0 0 12px; color: var(--term-cyan); font-size: 10px; line-height: 1.6; }
+
+/* 《黑进小屋》 */
+.cabin-hack-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.cabin-hack-progress { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 9.5px; color: var(--term-dim); }
+.cabin-hack-progress-label { color: var(--term-green); }
+.cabin-hack-bar { display: inline-block; width: 110px; height: 5px; border-radius: 999px; background: #1b2635; overflow: hidden; }
+.cabin-hack-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--term-green), var(--term-cyan)); transition: width .25s ease; }
+.cabin-hack-time { color: var(--term-faint); }
+.cabin-hack-top-actions { display: flex; gap: 6px; margin-left: auto; }
+.cabin-hack-confirm {
+  display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+  padding: 7px 9px; border: 1px dashed rgba(240, 136, 62, .45); border-radius: 6px;
+  background: rgba(240, 136, 62, .05); color: var(--term-yellow); font-size: 10px; line-height: 1.5;
+}
+.cabin-hack-terminal { display: flex; flex-direction: column; gap: 5px; }
+.cabin-hack-label { color: var(--term-faint); font-size: 9px; letter-spacing: .06em; text-transform: uppercase; }
+.cabin-hack-inputline {
+  display: flex; align-items: center; gap: 8px; padding: 6px 10px;
+  border: 1px solid var(--term-line); border-radius: 7px; background: #070b10;
+  transition: border-color .16s ease, box-shadow .16s ease;
+}
+.cabin-hack-inputline:focus-within { border-color: var(--term-green); box-shadow: 0 0 0 2px rgba(63, 185, 80, .12); }
+.cabin-hack-dollar { flex: none; color: var(--term-green); font-size: 9.5px; white-space: nowrap; }
+.cabin-hack-inputline input {
+  flex: 1; min-width: 0; min-height: 32px; padding: 2px 0; border: 0; outline: 0;
+  background: transparent; color: var(--term-text); font: 13px var(--term-mono);
+  caret-color: var(--term-green);
+}
+.cabin-hack-inputline input::placeholder { color: var(--term-faint); font-size: 10.5px; }
+.cabin-hack-feedback { margin: 0; min-height: 17px; color: var(--term-dim); font-size: 10px; line-height: 1.6; }
+.cabin-hack-feedback.is-done { color: var(--term-green); }
+.cabin-hack-receipt {
+  display: flex; flex-direction: column; gap: 5px; padding: 11px 12px;
+  border: 1px solid rgba(63, 185, 80, .45); border-radius: 8px;
+  background: linear-gradient(135deg, rgba(63, 185, 80, .09), rgba(86, 212, 221, .04));
+}
+.cabin-hack-receipt-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; color: var(--term-green); font-size: 9px; letter-spacing: .08em; text-transform: uppercase; }
+.cabin-hack-receipt-pass { margin: 2px 0 0; color: var(--term-text); font-size: clamp(18px, 2.5vw, 24px); letter-spacing: .08em; }
+.cabin-hack-receipt-meta { margin: 0; color: var(--term-dim); font-size: 9.5px; }
+.cabin-hack-receipt-actions { display: flex; gap: 7px; margin-top: 3px; }
+.cabin-hack-reward { margin: 2px 0 0; color: var(--term-yellow); font-size: 9.5px; line-height: 1.6; }
+.cabin-hack-rules { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.cabin-hack-rule {
+  display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px;
+  border: 1px solid transparent; border-left: 2px solid var(--term-line);
+  border-radius: 0 5px 5px 0; background: rgba(9, 13, 19, .5);
+  animation: cabin-hack-rule-in .18s ease-out;
+}
+.cabin-hack-rule.is-current { border-color: rgba(86, 212, 221, .25); border-left-color: var(--term-cyan); background: rgba(86, 212, 221, .045); }
+.cabin-hack-rule.is-done { border-left-color: rgba(63, 185, 80, .55); }
+.cabin-hack-rule-mark { flex: none; color: var(--term-faint); font-size: 9.5px; line-height: 1.7; }
+.cabin-hack-rule.is-current .cabin-hack-rule-mark { color: var(--term-cyan); }
+.cabin-hack-rule.is-done .cabin-hack-rule-mark { color: var(--term-green); }
+.cabin-hack-rule-index { flex: none; color: var(--term-faint); font-size: 8.5px; line-height: 1.9; }
+.cabin-hack-rule-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.cabin-hack-rule-body p { margin: 0; color: var(--term-text); font-size: 10.5px; line-height: 1.65; }
+.cabin-hack-rule.is-done .cabin-hack-rule-body p { color: var(--term-dim); }
+.cabin-hack-rule.is-current .cabin-hack-rule-body p { color: #e6edf3; }
+.cabin-hack-hint-btn {
+  align-self: flex-start; padding: 2px 0; border: 0; background: none;
+  color: var(--term-blue); font: 9px var(--term-mono); cursor: pointer;
+}
+.cabin-hack-hint-btn:hover { color: var(--term-cyan); text-decoration: underline; }
+.cabin-hack-hint-text { margin: 0; color: var(--term-yellow); font-size: 9.5px; line-height: 1.6; }
+.cabin-hack-foot { margin: 0; color: var(--term-faint); font-size: 9px; line-height: 1.6; }
+@keyframes cabin-hack-rule-in {
+  from { opacity: 0; transform: translateY(-3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cabin-hack-rule { animation: none; }
+  .cabin-hack-bar i,
+  .cabin-life-station { transition: none; }
+  .cabin-cat-pixel { transition: none; }
+}
+@media (max-width: 820px) {
+  .cabin-life-hero { flex-direction: column; }
+  .cabin-life-copy { flex: none; }
+  .cabin-life-room { grid-template-columns: repeat(2, minmax(0, 1fr)); flex: none; }
+  .cabin-life-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cabin-life-action { min-height: 60px; padding: 10px; }
+  .cabin-life-upgrades { grid-template-columns: 1fr; }
+  .cabin-life-affection { margin-left: 0; }
+  .cabin-life-btn,
+  .cabin-hack-btn { min-height: 44px; padding: 8px 14px; font-size: 11px; }
+  .cabin-hack-inputline { min-height: 48px; }
+  .cabin-hack-inputline input { min-height: 44px; font-size: 14px; }
+  .cabin-hack-hint-btn { min-height: 36px; padding: 5px 2px; font-size: 10px; }
+  .cabin-hack-rule-body p { font-size: 11px; }
+  .cabin-life-diary li { font-size: 10px; }
 }

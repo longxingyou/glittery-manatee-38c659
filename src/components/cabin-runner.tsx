@@ -1,6 +1,24 @@
 import '@/lib/i18n-messages/domains/cabin'
 import * as React from 'react'
 
+import {
+  RUNNER_CONTRACT_BONUS,
+  RUNNER_CONTRACT_IDS,
+  RUNNER_FISH_ZOOMIES_SECONDS,
+  checkRunnerContract,
+  createRunnerContracts,
+  createRunnerRng,
+  nextRunnerFishDelay,
+  pickRunnerGap,
+  pickRunnerPattern,
+  runnerContractsDone,
+  runnerSeedForMode,
+  type RunnerContracts,
+  type RunnerMode,
+  type RunnerPattern,
+  type RunnerSpawnKind,
+  type RunnerTokenPath,
+} from '@/lib/cabin-runner-core'
 import { useT } from '@/lib/i18n'
 
 /**
@@ -37,7 +55,7 @@ type Hazard = {
   speedFactor: number
 }
 
-type Token = { id: number; x: number; y: number; label: string; taken: boolean }
+type Token = { id: number; x: number; y: number; label: string; taken: boolean; fish?: boolean }
 type Floater = { id: number; x: number; y: number; label: string }
 type DailyRecord = { date: string; best: number; streak: number; last: string }
 
@@ -76,6 +94,18 @@ type Engine = {
   nextId: number
   history: string[]
   cause: string
+  mode: RunnerMode
+  seed: number
+  rng: () => number
+  plan: RunnerPattern['steps']
+  recentPatterns: string[]
+  fishTimer: number
+  fishCount: number
+  zoomies: number
+  contracts: RunnerContracts
+  cueDuck: boolean
+  cueHigh: boolean
+  cueFish: boolean
 }
 
 const WORLD_W = 1000
@@ -136,6 +166,7 @@ const CAT_AIR = `  /\\_/\\
   /   \\`
 const CAT_DUCK = `(=－ω－=)`
 const CAT_CRY = `(=；ω；=)`
+const CAT_ZOOM = `(=≧ω≦=)3`
 
 const CODE_LINES = [
   'const garden = await grow({ soil, light })',
@@ -205,7 +236,15 @@ function overlap(
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y
 }
 
-export function CabinRunner({ onClose }: { onClose: () => void }) {
+export function CabinRunner({
+  onClose,
+  onFinish,
+  teaBuff = false,
+}: {
+  onClose: () => void
+  onFinish?: (score: number, fish: number) => void
+  teaBuff?: boolean
+}) {
   const t = useT()
   const [status, setStatus] = React.useState<Status>('ready')
   const [paused, setPaused] = React.useState(false)
@@ -225,6 +264,12 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
   const [floaters, setFloaters] = React.useState<Floater[]>([])
   const [toast, setToast] = React.useState('')
   const [hit, setHit] = React.useState(false)
+  const [runMode, setRunMode] = React.useState<RunnerMode>('free')
+  const [fishCount, setFishCount] = React.useState(0)
+  const [contractsDone, setContractsDone] = React.useState(0)
+  const [zoomiesOn, setZoomiesOn] = React.useState(false)
+  const [isNewBest, setIsNewBest] = React.useState(false)
+  const [breakdown, setBreakdown] = React.useState({ distance: 0, bonus: 0, fish: 0, contracts: 0 })
 
   const stateRef = React.useRef<Engine>({
     status: 'ready',
@@ -251,6 +296,18 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
     nextId: 1,
     history: [],
     cause: '',
+    mode: 'free',
+    seed: 1,
+    rng: createRunnerRng(1),
+    plan: [],
+    recentPatterns: [],
+    fishTimer: 7.2,
+    fishCount: 0,
+    zoomies: 0,
+    contracts: createRunnerContracts(),
+    cueDuck: false,
+    cueHigh: false,
+    cueFish: false,
   })
 
   const dailyRef = React.useRef<DailyRecord>({ date: '', best: 0, streak: 0, last: '' })
@@ -271,9 +328,19 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
   const comboRef = React.useRef(0)
   const undoRef = React.useRef(0)
   const tokenProgressRef = React.useRef(0)
+  const zoomiesRef = React.useRef<HTMLElement | null>(null)
+  const bestRef = React.useRef(0)
+  const modeRef = React.useRef<RunnerMode>('free')
+  const tRef = React.useRef(t)
+  const onFinishRef = React.useRef(onFinish)
+  const teaBuffRef = React.useRef(teaBuff)
 
   pausedRef.current = paused
   mutedRef.current = muted
+  modeRef.current = runMode
+  tRef.current = t
+  onFinishRef.current = onFinish
+  teaBuffRef.current = teaBuff
 
   React.useEffect(() => {
     try { window.localStorage.setItem(MUTE_KEY, muted ? '1' : '0') } catch { /* 隐私模式忽略 */ }
@@ -281,7 +348,10 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
 
   React.useEffect(() => {
     const saved = Number(window.localStorage.getItem(BEST_KEY) || '0')
-    if (Number.isFinite(saved)) setBest(saved)
+    if (Number.isFinite(saved)) {
+      bestRef.current = saved
+      setBest(saved)
+    }
     const record = readDaily()
     dailyRef.current = record
     const today = localDay()
@@ -336,11 +406,13 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
   const playHit = React.useCallback(() => tone(190, 0.32, 'sawtooth', 0.05, 65), [tone])
   const playStart = React.useCallback(() => tone(320, 0.12, 'triangle', 0.035, 520), [tone])
   const playMilestone = React.useCallback(() => tone(1040, 0.07, 'sine', 0.03, 1320), [tone])
+  const playFish = React.useCallback(() => tone(980, 0.12, 'sine', 0.045, 1480), [tone])
+  const playZoomies = React.useCallback(() => tone(660, 0.24, 'square', 0.025, 1320), [tone])
 
   const flashToast = React.useCallback((text: string) => {
     setToast(text)
     if (toastTimer.current) window.clearTimeout(toastTimer.current)
-    toastTimer.current = window.setTimeout(() => setToast(''), 950)
+    toastTimer.current = window.setTimeout(() => setToast(''), 1250)
   }, [])
 
   const pushFloater = React.useCallback((x: number, y: number, label: string) => {
@@ -360,8 +432,12 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
     playJump(double)
   }, [playJump])
 
-  const startRun = React.useCallback(() => {
+  const startRun = React.useCallback((mode: RunnerMode = 'free') => {
     const s = stateRef.current
+    const seed = runnerSeedForMode(mode, localDay())
+    s.mode = mode
+    s.seed = seed
+    s.rng = createRunnerRng(seed)
     s.status = 'running'
     s.time = 0
     s.dist = 0
@@ -376,7 +452,7 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
     s.hazards = []
     s.tokens = []
     s.tokensCollected = 0
-    s.undo = 0
+    s.undo = teaBuffRef.current ? 1 : 0
     s.combo = 0
     s.comboTimer = 0
     s.invuln = 0
@@ -386,18 +462,28 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
     s.nextId = 1
     s.history = []
     s.cause = ''
+    s.plan = []
+    s.recentPatterns = []
+    s.fishTimer = 7.2 + s.rng() * 1.2
+    s.fishCount = 0
+    s.zoomies = 0
+    s.contracts = createRunnerContracts()
+    s.cueDuck = false
+    s.cueHigh = false
+    s.cueFish = false
+    modeRef.current = mode
     hazardEls.current.clear()
     tokenEls.current.clear()
     poseRef.current = ''
     deadAtRef.current = 0
     comboRef.current = 0
-    undoRef.current = 0
+    undoRef.current = teaBuffRef.current ? 1 : 0
     tokenProgressRef.current = 0
     setStatus('running')
     setPaused(false)
     setScore(0)
     setDucking(false)
-    setUndo(0)
+    setUndo(teaBuffRef.current ? 1 : 0)
     setTokenProgress(0)
     setCombo(0)
     setCause('')
@@ -405,6 +491,12 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
     setFloaters([])
     setHit(false)
     setToast('')
+    setRunMode(mode)
+    setFishCount(0)
+    setContractsDone(0)
+    setZoomiesOn(false)
+    setIsNewBest(false)
+    setBreakdown({ distance: 0, bonus: 0, fish: 0, contracts: 0 })
     if (toastTimer.current) window.clearTimeout(toastTimer.current)
     playStart()
   }, [playStart])
@@ -412,12 +504,12 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
   const jumpPressed = React.useCallback(() => {
     const s = stateRef.current
     if (s.status === 'ready') {
-      startRun()
+      startRun(modeRef.current)
       doJump(s, false)
       return
     }
     if (s.status === 'over') {
-      if (performance.now() - deadAtRef.current > RESTART_DELAY) startRun()
+      if (performance.now() - deadAtRef.current > RESTART_DELAY) startRun(modeRef.current)
       return
     }
     if (pausedRef.current) {
@@ -458,13 +550,20 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
     setPaused((value) => !value)
   }, [])
 
-  // 后台标签页自动暂停：回来时先停在暂停面板，避免一回来就撞障碍。
+  // 后台标签页或焦点离开时自动暂停：回来时先停在暂停面板，避免一回来就撞障碍。
   React.useEffect(() => {
     const onVisibility = () => {
       if (document.hidden && stateRef.current.status === 'running') setPaused(true)
     }
+    const onWindowBlur = () => {
+      if (stateRef.current.status === 'running') setPaused(true)
+    }
     document.addEventListener('visibilitychange', onVisibility)
-    return () => document.removeEventListener('visibilitychange', onVisibility)
+    window.addEventListener('blur', onWindowBlur)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('blur', onWindowBlur)
+    }
   }, [])
 
   // ── 游戏主循环：固定步长 + 独立渲染 ──
@@ -480,6 +579,13 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
       setStatus('over')
       setScore(s.score)
       setCause(s.cause)
+      setBreakdown({
+        distance: Math.max(0, s.score - s.bonus),
+        bonus: s.bonus,
+        fish: s.fishCount,
+        contracts: runnerContractsDone(s.contracts),
+      })
+      onFinishRef.current?.(s.score, s.fishCount)
       deadAtRef.current = performance.now()
       setHit(true)
       if (hitTimer.current) window.clearTimeout(hitTimer.current)
@@ -487,11 +593,14 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
       playHit()
       try { navigator.vibrate?.([12, 30, 12]) } catch { /* 设备不支持震动 */ }
 
-      setBest((current) => {
-        const next = Math.max(current, s.score)
-        try { window.localStorage.setItem(BEST_KEY, String(next)) } catch { /* 隐私模式忽略 */ }
-        return next
-      })
+      if (s.score > bestRef.current) {
+        bestRef.current = s.score
+        setIsNewBest(true)
+        try { window.localStorage.setItem(BEST_KEY, String(s.score)) } catch { /* 隐私模式忽略 */ }
+      } else {
+        setIsNewBest(false)
+      }
+      setBest(bestRef.current)
 
       const today = localDay()
       const record = dailyRef.current
@@ -507,11 +616,17 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
       setDaily({ best: nextBest, streak: nextStreak })
     }
 
+    const progressOf = (s: Engine) =>
+      Math.min(1, Math.max(0, (s.speed - START_SPEED) / (MAX_SPEED - START_SPEED)))
+
+    const nextTokenLabel = (s: Engine) =>
+      TOKEN_LABELS[Math.floor(s.rng() * TOKEN_LABELS.length)] ?? '{ }'
+
     const pickGround = (s: Engine): HazardSpec => {
       const early = s.time < 7
       const pool = GROUND_HAZARDS.filter((spec) =>
         (spec.minSpeed ?? 0) <= s.speed && (!early || spec.label === '404' || spec.label === 'TODO'))
-      const start = Math.floor(Math.random() * Math.max(1, pool.length))
+      const start = Math.floor(s.rng() * Math.max(1, pool.length))
       for (let index = 0; index < pool.length; index += 1) {
         const spec = pool[(start + index) % pool.length]
         if (!spec) continue
@@ -527,14 +642,31 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
       return fallback
     }
 
-    const spawnHazard = (s: Engine) => {
-      const flyerAllowed = s.time > 10 && s.speed > 540
-      let spec: HazardSpec
-      if (flyerAllowed && Math.random() < 0.26) {
-        spec = FLYERS[Math.random() < 0.6 ? 0 : 1] ?? FLYERS[0]!
-      } else {
-        spec = pickGround(s)
+    const spawnTokenPath = (s: Engine, hazard: Hazard, path: RunnerTokenPath, kind: RunnerSpawnKind) => {
+      if (path === 'none') return
+      const center = hazard.x + hazard.w / 2
+      const points: Array<[number, number]> = path === 'arc'
+        ? [[-34, 70], [0, 104], [34, 70]]
+        : [[-30, 10], [0, 10], [30, 10]]
+      // 地面障碍只会配高弧线；低/高飞行障碍配贴地线，分别奖励跳跃与趴下/不跳。
+      if (path === 'line' && kind === 'ground') return
+      for (const [dx, dy] of points) {
+        s.tokens.push({
+          id: s.nextId++,
+          x: center + dx,
+          y: dy,
+          label: nextTokenLabel(s),
+          taken: false,
+        })
       }
+      sceneDirty = true
+    }
+
+    const spawnPatternStep = (s: Engine, step: RunnerPattern['steps'][number]) => {
+      let spec: HazardSpec
+      if (step.kind === 'ground') spec = pickGround(s)
+      else if (step.kind === 'low') spec = FLYERS[0]!
+      else spec = FLYERS[1]!
       const hazard: Hazard = {
         id: s.nextId++,
         x: WORLD_W + 40,
@@ -544,31 +676,48 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
         label: spec.label,
         tone: spec.tone,
         kind: spec.kind ?? 'ground',
-        speedFactor: spec.kind === 'flyer' ? 0.88 + Math.random() * 0.24 : 1,
+        speedFactor: 1,
       }
       s.hazards.push(hazard)
-      sceneDirty = true
-
-      // 金币变稀疏：只有部分障碍带一对 `{ }`，且左右分开，不再三枚挤在一起。
-      if (hazard.kind === 'ground' && Math.random() < 0.3) {
-        const center = hazard.x + hazard.w / 2
-        const pair: Array<[number, number]> = [[-36, 76], [36, 76]]
-        for (const [dx, dy] of pair) {
-          s.tokens.push({
-            id: s.nextId++,
-            x: center + dx,
-            y: dy,
-            label: TOKEN_LABELS[Math.floor(Math.random() * TOKEN_LABELS.length)] ?? '{ }',
-            taken: false,
-          })
-        }
-        sceneDirty = true
+      // 首次出现的机制给一条短提示，之后再遇到就只靠节奏型本身。
+      if (step.kind === 'low' && !s.cueDuck) {
+        s.cueDuck = true
+        flashToast(tRef.current('cabin.game.cue.duck'))
+      } else if (step.kind === 'high' && !s.cueHigh) {
+        s.cueHigh = true
+        flashToast(tRef.current('cabin.game.cue.high'))
       }
+      if (step.tokens && step.tokens !== 'none') spawnTokenPath(s, hazard, step.tokens, step.kind)
+      sceneDirty = true
+    }
 
-      // 间距按时间计算：速度越快，实际留出的距离越大，难度只来自速度本身。
-      // 后期也保留约 0.3s 的落地反应时间，避免「刚落地下一只就到了」。
-      const progress = Math.min(1, Math.max(0, (s.speed - START_SPEED) / (MAX_SPEED - START_SPEED)))
-      s.spawnTimer = 1.05 - progress * 0.12 + Math.random() * 0.45 + (hazard.kind === 'flyer' ? 0.18 : 0)
+    const scheduleNextPattern = (s: Engine) => {
+      const pattern = pickRunnerPattern(s.time, progressOf(s), s.recentPatterns, s.rng)
+      s.plan = pattern.steps.map((step) => ({ ...step }))
+      s.recentPatterns = [...s.recentPatterns.slice(-1), pattern.id]
+    }
+
+    const spawnFish = (s: Engine) => {
+      // 鱼放在高处：单段跳摸不到，需要二段跳；附近有障碍时先让路。
+      if (s.hazards.some((hazard) => hazard.x > WORLD_W - 380)
+        || s.tokens.some((token) => token.fish && token.x > WORLD_W - 240)) {
+        s.fishTimer = 0.55
+        return
+      }
+      s.tokens.push({
+        id: s.nextId++,
+        x: WORLD_W + 80,
+        y: 150,
+        label: '><>',
+        taken: false,
+        fish: true,
+      })
+      if (!s.cueFish) {
+        s.cueFish = true
+        flashToast(tRef.current('cabin.game.cue.fish'))
+      }
+      s.fishTimer = nextRunnerFishDelay(progressOf(s), s.rng)
+      sceneDirty = true
     }
 
     const spawnGroundToken = (s: Engine) => {
@@ -582,10 +731,10 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
         id: s.nextId++,
         x: WORLD_W + 50,
         y: 12,
-        label: TOKEN_LABELS[Math.floor(Math.random() * TOKEN_LABELS.length)] ?? '{ }',
+        label: nextTokenLabel(s),
         taken: false,
       })
-      s.tokenTimer = 9 + Math.random() * 5
+      s.tokenTimer = 12 + s.rng() * 6
       sceneDirty = true
     }
 
@@ -607,10 +756,28 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
       }
 
       s.spawnTimer -= dt
-      if (s.spawnTimer <= 0) spawnHazard(s)
+      if (s.spawnTimer <= 0) {
+        if (s.plan.length === 0) scheduleNextPattern(s)
+        const nextStep = s.plan.shift()
+        if (nextStep) {
+          spawnPatternStep(s, nextStep)
+          const pending = s.plan[0]
+          s.spawnTimer = pending ? pending.delay : pickRunnerGap(progressOf(s), s.rng)
+        } else {
+          s.spawnTimer = 0.5
+        }
+      }
+
+      s.fishTimer -= dt
+      if (s.fishTimer <= 0) spawnFish(s)
 
       s.tokenTimer -= dt
       if (s.tokenTimer <= 0) spawnGroundToken(s)
+
+      if (s.zoomies > 0) {
+        s.zoomies = Math.max(0, s.zoomies - dt)
+        if (s.zoomies === 0) setZoomiesOn(false)
+      }
 
       for (const hazard of s.hazards) hazard.x -= s.speed * hazard.speedFactor * dt
       for (const token of s.tokens) token.x -= s.speed * dt
@@ -650,6 +817,15 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
             h: hazard.h,
           }
           if (!overlap(catBox, hitBox)) continue
+          if (s.zoomies > 0) {
+            const scratchX = hazard.x
+            hazard.x = -hazard.w - 100
+            s.bonus += 30
+            pushFloater(scratchX, hazard.y + hazard.h / 2 + 30, '+30')
+            flashToast(tRef.current('cabin.game.toast.scratch'))
+            sceneDirty = true
+            continue
+          }
           if (s.undo > 0) {
             s.undo -= 1
             s.invuln = 1
@@ -675,6 +851,20 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
       for (const token of s.tokens) {
         if (token.taken) continue
         if (!overlap(catBox, { x: token.x - 17, y: token.y - 7, w: 34, h: 28 })) continue
+        if (token.fish) {
+          token.taken = true
+          s.fishCount += 1
+          s.bonus += 80
+          s.zoomies = RUNNER_FISH_ZOOMIES_SECONDS
+          setFishCount(s.fishCount)
+          setZoomiesOn(true)
+          pushFloater(token.x, token.y, '+80 fish')
+          playFish()
+          playZoomies()
+          flashToast(tRef.current('cabin.game.toast.zoomies'))
+          sceneDirty = true
+          continue
+        }
         token.taken = true
         s.tokensCollected += 1
         if (tokenProgressRef.current !== s.tokensCollected) {
@@ -708,6 +898,18 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
       }
 
       s.score = Math.floor(s.dist / 40) + s.bonus
+      const contractId = checkRunnerContract(s.contracts, { score: s.score, fish: s.fishCount, time: s.time })
+      if (contractId) {
+        s.contracts[contractId] = true
+        s.bonus += RUNNER_CONTRACT_BONUS
+        s.score += RUNNER_CONTRACT_BONUS
+        setContractsDone(runnerContractsDone(s.contracts))
+        pushFloater(CAT_BOX_X + 40, s.y + 90, `+${RUNNER_CONTRACT_BONUS}`)
+        flashToast(tRef.current('cabin.game.toast.contract', {
+          name: tRef.current(`cabin.game.contract.${contractId}`),
+        }))
+        playMilestone()
+      }
       const nextMilestone = Math.floor(s.score / 100)
       if (nextMilestone > s.milestone) {
         s.milestone = nextMilestone
@@ -725,9 +927,11 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
           ? CAT_CRY
           : s.ducking
             ? CAT_DUCK
-            : s.y > 1
-              ? CAT_AIR
-              : CAT_RUN
+            : s.zoomies > 0
+              ? CAT_ZOOM
+              : s.y > 1
+                ? CAT_AIR
+                : CAT_RUN
         if (poseRef.current !== pose) {
           poseRef.current = pose
           cat.textContent = pose
@@ -752,6 +956,7 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
 
       if (scoreRef.current) scoreRef.current.textContent = padScore(s.score)
       if (speedRef.current) speedRef.current.textContent = `${(s.speed / START_SPEED).toFixed(2)}x`
+      if (zoomiesRef.current) zoomiesRef.current.textContent = `${s.zoomies.toFixed(1)}s`
     }
 
     const flushScene = () => {
@@ -797,7 +1002,7 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
       audioRef.current = null
       if (ctx) void ctx.close().catch(() => { /* 已关闭 */ })
     }
-  }, [doJump, flashToast, playHit, playMilestone, playToken, playUndo, pushFloater])
+  }, [doJump, flashToast, playFish, playHit, playMilestone, playToken, playUndo, playZoomies, pushFloater])
 
   // ── 键盘 ──
   React.useEffect(() => {
@@ -818,7 +1023,7 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
       if (event.code === 'KeyR') {
         event.preventDefault()
         event.stopPropagation()
-        startRun()
+        startRun(modeRef.current)
         return
       }
       if (event.code === 'KeyP') {
@@ -876,15 +1081,19 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
           <span>SCORE <b ref={scoreRef}>{padScore(score)}</b></span>
           <span>BEST <b>{padScore(best)}</b></span>
           <span>TODAY <b>{padScore(daily.best)}</b></span>
+          <span className={runMode === 'daily' ? 'is-daily' : ''}>MODE <b>{runMode === 'daily' ? `DAILY ${localDay().slice(5)}` : 'FREE'}</b></span>
           <span>SPEED <b ref={speedRef}>1.00x</b></span>
           <span className={undo > 0 ? 'is-undo' : ''}>UNDO <b>{undo > 0 ? '●'.repeat(undo) : '·'}</b></span>
           <span className="is-shield">SHIELD <b>{tokenProgress}/{SHIELD_COST}</b></span>
+          <span className={fishCount > 0 ? 'is-fish' : ''}>FISH <b>{fishCount}</b></span>
+          <span className={contractsDone > 0 ? 'is-contract' : ''}>CONTRACT <b>{contractsDone}/3</b></span>
+          {zoomiesOn && <span className="is-zoomies">ZOOMIES <b ref={zoomiesRef}>{RUNNER_FISH_ZOOMIES_SECONDS.toFixed(1)}s</b></span>}
           {combo > 1 && <span className="is-combo">COMBO <b>×{combo}</b></span>}
           <span className="cabin-runner-hud-hint">{t('cabin.game.hint')}</span>
         </div>
 
         <div
-          className={`cabin-runner-stage${hit ? ' is-hit' : ''}`}
+          className={`cabin-runner-stage${hit ? ' is-hit' : ''}${zoomiesOn ? ' is-zoomies' : ''}`}
           onPointerDown={(event) => {
             if ((event.target as HTMLElement).closest('button')) return
             jumpPressed()
@@ -937,7 +1146,7 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
                     tokenEls.current.delete(token.id)
                   }
                 }}
-                className="cabin-runner-token"
+                className={`cabin-runner-token${token.fish ? ' is-fish' : ''}`}
                 style={{ bottom: pctBottom(GROUND_Y + token.y) }}
                 aria-hidden="true"
               >
@@ -961,7 +1170,7 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
           {status !== 'ready' && (
             <pre
               ref={catRef}
-              className={`cabin-runner-cat${status === 'running' && !ducking ? ' is-running' : ''}${ducking ? ' is-ducking' : ''}`}
+              className={`cabin-runner-cat${status === 'running' && !ducking ? ' is-running' : ''}${ducking ? ' is-ducking' : ''}${zoomiesOn ? ' is-zoomies' : ''}`}
               aria-hidden="true"
             >
               {CAT_RUN}
@@ -975,9 +1184,20 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
               <pre className="cabin-runner-logo" aria-hidden="true">{CAT_RUN}</pre>
               <strong>{t('cabin.game.title')}</strong>
               <span>{t('cabin.game.subtitle')}</span>
+              <div className="cabin-runner-contracts" aria-label={t('cabin.game.contracts')}>
+                {RUNNER_CONTRACT_IDS.map((id) => (
+                  <span key={id}>□ {t(`cabin.game.contract.${id}`)}</span>
+                ))}
+              </div>
               <span className="cabin-runner-tip">{t('cabin.game.tip.jump')}</span>
               <span className="cabin-runner-tip">{t('cabin.game.tip.undo')}</span>
-              <button type="button" className="cabin-runner-btn" onClick={startRun}>&gt; {t('cabin.game.start')}</button>
+              {teaBuff && <span className="cabin-runner-tip">{t('cabin.game.tip.tea')}</span>}
+              <div className="cabin-runner-start-row">
+                <button type="button" className="cabin-runner-btn" onClick={() => startRun('free')}>&gt; {t('cabin.game.start')}</button>
+                <button type="button" className="cabin-runner-btn is-secondary" onClick={() => startRun('daily')}>
+                  {t('cabin.game.daily.start', { day: localDay().slice(5) })}
+                </button>
+              </div>
             </div>
           )}
 
@@ -992,10 +1212,35 @@ export function CabinRunner({ onClose }: { onClose: () => void }) {
           {status === 'over' && (
             <div className="cabin-runner-overlay is-over">
               <strong>{t('cabin.game.over')}</strong>
-              <span>score {padScore(score)} · best {padScore(best)}</span>
-              <span>today {padScore(daily.best)} · streak {daily.streak}d</span>
+              <span>
+                score {padScore(score)} · best {padScore(best)}
+                {isNewBest && <em className="cabin-runner-newbest"> {t('cabin.game.newbest')}</em>}
+              </span>
+              <span>
+                today {padScore(daily.best)} · streak {daily.streak}d · {runMode === 'daily' ? t('cabin.game.mode.daily') : t('cabin.game.mode.free')}
+              </span>
+              <span className="cabin-runner-breakdown">
+                {t('cabin.game.breakdown', {
+                  distance: breakdown.distance,
+                  bonus: breakdown.bonus,
+                  fish: breakdown.fish,
+                  contracts: breakdown.contracts,
+                })}
+              </span>
               <span className="cabin-runner-log">fatal: {cause || 'a wild bug'} blocked the commit.</span>
-              <button type="button" className="cabin-runner-btn" onClick={startRun}>&gt; {t('cabin.game.restart')}</button>
+              <span className="cabin-runner-reflect">{t('cabin.game.reflect')}</span>
+              <div className="cabin-runner-start-row">
+                <button type="button" className="cabin-runner-btn" onClick={() => startRun(modeRef.current)}>
+                  &gt; {t('cabin.game.restart')}
+                </button>
+                <button
+                  type="button"
+                  className="cabin-runner-btn is-secondary"
+                  onClick={() => startRun(runMode === 'daily' ? 'free' : 'daily')}
+                >
+                  {runMode === 'daily' ? t('cabin.game.try.free') : t('cabin.game.daily.start', { day: localDay().slice(5) })}
+                </button>
+              </div>
             </div>
           )}
         </div>

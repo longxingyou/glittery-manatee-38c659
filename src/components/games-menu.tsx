@@ -5,8 +5,7 @@ import { useT } from '@/lib/i18n'
 
 /**
  * 彩蛋：标题栏「{}」图标唤起的小游戏中心。
- * 游戏全部以 iframe 内嵌第三方页面；若对方站点禁止被嵌入（X-Frame-Options / CSP），
- * 提供「在新标签打开」兜底入口。
+ * 小型第三方游戏以 iframe 内嵌；禁止被嵌入或体量过大的完整游戏提供「在新标签打开」入口。
  */
 interface GameDef {
   id: string
@@ -15,6 +14,8 @@ interface GameDef {
   url: string
   /** 对方站点发送 X-Frame-Options 禁止内嵌：不渲染 iframe，直接给「新标签打开」引导 */
   noEmbed?: boolean
+  /** 第一方独立页面（完整移植游戏），不内嵌，只给新标签页入口 */
+  standalone?: boolean
 }
 
 const GAMES: GameDef[] = [
@@ -25,6 +26,9 @@ const GAMES: GameDef[] = [
   { id: '2048', descKey: 'games.2048.desc', url: 'https://www.2048.org/' },
   // sudoku.com 发送 X-Frame-Options: SAMEORIGIN，只能新标签页打开
   { id: 'sudoku', nameKey: 'games.sudoku.name', descKey: 'games.sudoku.desc', url: 'https://sudoku.com/zh/', noEmbed: true },
+  // 第一方独立站（Cloudflare Pages，自动跟随上游稳定版更新）
+  { id: 'cdda', nameKey: 'games.cdda.name', descKey: 'games.cdda.desc', url: 'https://cdda.loong.me.uk/', noEmbed: true, standalone: true },
+  { id: 'brogue', nameKey: 'games.brogue.name', descKey: 'games.brogue.desc', url: 'https://brogue.loong.me.uk/', noEmbed: true, standalone: true },
 ]
 
 /** 游戏显示名（2048 直接用 id） */
@@ -194,7 +198,7 @@ export function GamesMenu({ open, onClose }: { open: boolean; onClose: () => voi
           )}
           {(active.noEmbed || suspectBlocked) && (
             <div className="games-blocked-hint">
-              <p>{t('games.blocked')}</p>
+              <p>{active.standalone ? t('games.standalone.hint') : t('games.blocked')}</p>
               <a href={active.url} target="_blank" rel="noreferrer" className="primary-button small">
                 {t('games.open.name', { name: gameName(active, t) })}
               </a>

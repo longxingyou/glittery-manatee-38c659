@@ -128,6 +128,11 @@ export const en = {
   'games.2048.desc': 'Merge numbers to 2048',
   'games.sudoku.name': 'Sudoku',
   'games.sudoku.desc': 'Simon Tatham logic puzzles',
+  'games.standalone.hint': 'This full game runs on its own standalone page. Open it in a new tab below.',
+  'games.cdda.name': 'Cataclysm: Dark Days Ahead',
+  'games.cdda.desc': 'Post-apocalyptic survival roguelike · full stable release',
+  'games.brogue.name': 'Brogue CE',
+  'games.brogue.desc': 'Tactical dungeon roguelike · full graphical edition',
 
   // ── first-party mini game: What Beats What (/play/beats) ──
 

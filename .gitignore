@@ -46,3 +46,6 @@ public/models/cabin-cat4.glb
 public/models/cabin-cat4-parts/
 scripts/assets/persian-cat-bust.stl
 scripts/assets/animbox-retarget/
+
+# 独立网页游戏（CDDA / Brogue CE）的本地源码、编译产物与打包站点
+games/.build/

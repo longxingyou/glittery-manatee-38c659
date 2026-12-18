@@ -1,0 +1,156 @@
+name: Standalone Games Update
+
+# 每周检查 Brogue CE 与 Cataclysm: DDA 的上游最新稳定版；
+# 只有版本变化（或手动 force）时才编译并发布到独立的 Cloudflare Pages 项目。
+on:
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+    inputs:
+      game:
+        description: 'Which game to check/build'
+        type: choice
+        default: all
+        options: [all, cdda, brogue]
+      tag:
+        description: 'Optional upstream tag override (e.g. 0.I-1 / v1.16)'
+        type: string
+        required: false
+      force:
+        description: 'Rebuild and deploy even if the tag is unchanged'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: standalone-games-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  brogue:
+    name: Brogue CE
+    if: github.event_name == 'schedule' || github.event.inputs.game == 'all' || github.event.inputs.game == 'brogue'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Resolve latest stable release and deployed version
+        id: check
+        env:
+          TAG_INPUT: ${{ github.event.inputs.tag }}
+          FORCE_INPUT: ${{ github.event.inputs.force }}
+          SITE_URL: https://brogue.loong.me.uk
+        run: |
+          if [ -n "$TAG_INPUT" ]; then
+            node games/scripts/release-info.mjs brogue "$TAG_INPUT" > /tmp/brogue-release.json
+          else
+            node games/scripts/release-info.mjs brogue > /tmp/brogue-release.json
+          fi
+          TAG="$(node -e 'console.log(require("/tmp/brogue-release.json").tag)')"
+          DEPLOYED="$(curl -fsSL --max-time 20 "$SITE_URL/manifest.json" 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).tag||"")}catch{}})')" || DEPLOYED=""
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "deployed=$DEPLOYED" >> "$GITHUB_OUTPUT"
+          if [ "$FORCE_INPUT" = "true" ] || [ "$DEPLOYED" != "$TAG" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            echo "Building Brogue CE $TAG (deployed: ${DEPLOYED:-none})"
+          else
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "Brogue CE is already at $TAG; skipping build."
+          fi
+
+      - name: Set up Emscripten 3.1.51
+        if: steps.check.outputs.build == 'true'
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: '3.1.51'
+          actions-cache-folder: 'emsdk-cache-brogue'
+
+      - name: Build Brogue CE standalone site
+        if: steps.check.outputs.build == 'true'
+        env:
+          TAG: ${{ steps.check.outputs.tag }}
+        run: bash games/scripts/build-brogue.sh
+
+      - name: Deploy to Cloudflare Pages
+        if: steps.check.outputs.build == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CF_API_TOKEN }}
+          accountId: ${{ secrets.CF_ACCOUNT_ID }}
+          command: pages deploy games/.build/site/brogue --project-name=sg-games-brogue --branch=main --commit-dirty=true
+
+  cdda:
+    name: Cataclysm DDA
+    if: github.event_name == 'schedule' || github.event.inputs.game == 'all' || github.event.inputs.game == 'cdda'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Resolve latest stable release and deployed version
+        id: check
+        env:
+          TAG_INPUT: ${{ github.event.inputs.tag }}
+          FORCE_INPUT: ${{ github.event.inputs.force }}
+          SITE_URL: https://cdda.loong.me.uk
+        run: |
+          if [ -n "$TAG_INPUT" ]; then
+            node games/scripts/release-info.mjs cdda "$TAG_INPUT" > /tmp/cdda-release.json
+          else
+            node games/scripts/release-info.mjs cdda > /tmp/cdda-release.json
+          fi
+          TAG="$(node -e 'console.log(require("/tmp/cdda-release.json").tag)')"
+          DEPLOYED="$(curl -fsSL --max-time 20 "$SITE_URL/manifest.json" 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).tag||"")}catch{}})')" || DEPLOYED=""
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "deployed=$DEPLOYED" >> "$GITHUB_OUTPUT"
+          if [ "$FORCE_INPUT" = "true" ] || [ "$DEPLOYED" != "$TAG" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            echo "Building Cataclysm DDA $TAG (deployed: ${DEPLOYED:-none})"
+          else
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "Cataclysm DDA is already at $TAG; skipping build."
+          fi
+
+      - name: Set up Emscripten 3.1.51
+        if: steps.check.outputs.build == 'true'
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: '3.1.51'
+          actions-cache-folder: 'emsdk-cache-cdda'
+
+      - name: Install gettext for CDDA translations
+        if: steps.check.outputs.build == 'true'
+        run: |
+          if ! command -v msgfmt >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends gettext
+          fi
+
+      - name: Build Cataclysm DDA standalone site
+        if: steps.check.outputs.build == 'true'
+        env:
+          TAG: ${{ steps.check.outputs.tag }}
+          JOBS: 4
+          CCACHE: 0
+        run: bash games/scripts/build-cdda.sh
+
+      - name: Deploy to Cloudflare Pages
+        if: steps.check.outputs.build == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CF_API_TOKEN }}
+          accountId: ${{ secrets.CF_ACCOUNT_ID }}
+          command: pages deploy games/.build/site/cdda --project-name=sg-games-cdda --branch=main --commit-dirty=true

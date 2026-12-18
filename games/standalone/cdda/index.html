@@ -1,0 +1,648 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" href="data:,">
+  <title>Cataclysm: Dark Days Ahead · Syntax Garden</title>
+  <meta name="description" content="Cataclysm: Dark Days Ahead, an open-world survival roguelike, running locally in your browser.">
+  <style>
+    :root {
+      --sg-bg: #090a0b;
+      --sg-ink: #e7e2d6;
+      --sg-muted: #9b9487;
+      --sg-line: rgba(231, 226, 214, 0.14);
+      --sg-panel: rgba(14, 14, 15, 0.9);
+      --sg-accent: #d9894f;
+      --sg-serif: Georgia, "Iowan Old Style", "Times New Roman", serif;
+      --sg-mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; color: var(--sg-ink); }
+    body { font-family: var(--sg-mono); -webkit-font-smoothing: antialiased; }
+    #canvas {
+      position: fixed; inset: 0; width: 100%; height: 100%;
+      display: block; background: #000; outline: none;
+      min-width: 640px; min-height: 384px;
+    }
+    .sg-ui { font-family: var(--sg-mono); }
+    .sg-top {
+      position: fixed; top: 0; left: 0; right: 0; z-index: 20;
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      padding: 10px 14px;
+      background: linear-gradient(to bottom, rgba(9, 10, 11, 0.84), rgba(9, 10, 11, 0));
+      opacity: 1; transform: translateY(0);
+      transition: opacity 0.28s ease, transform 0.28s ease;
+    }
+    body.ui-idle:not(.ui-pinned) .sg-top { opacity: 0; transform: translateY(-6px); pointer-events: none; }
+    .sg-brand { display: flex; align-items: center; gap: 9px; min-width: 0; font-size: 12px; letter-spacing: 0.04em; color: var(--sg-ink); text-decoration: none; }
+    .sg-brand:hover { color: var(--sg-accent); }
+    .sg-brand .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--sg-accent); box-shadow: 0 0 10px rgba(217, 137, 79, 0.8); }
+    .sg-brand .sep { color: var(--sg-muted); opacity: 0.5; }
+    .sg-brand .name { font-family: var(--sg-serif); font-size: 15px; letter-spacing: 0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sg-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .sg-chip { padding: 4px 8px; border: 1px solid var(--sg-line); border-radius: 999px; color: var(--sg-muted); font-size: 11px; white-space: nowrap; }
+    .sg-btn {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 34px; height: 34px; border-radius: 8px; border: 1px solid var(--sg-line);
+      background: rgba(14, 14, 15, 0.55); color: var(--sg-ink); cursor: pointer;
+      transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+    }
+    .sg-btn:hover { background: rgba(35, 34, 33, 0.92); border-color: rgba(231, 226, 214, 0.3); color: var(--sg-accent); }
+    .sg-btn svg { width: 16px; height: 16px; display: block; }
+    .sg-panel {
+      position: fixed; top: 58px; right: 14px; z-index: 30;
+      width: min(380px, calc(100vw - 28px)); max-height: calc(100vh - 78px); overflow: auto;
+      padding: 16px 16px 14px; border: 1px solid var(--sg-line); border-radius: 12px;
+      background: var(--sg-panel); backdrop-filter: blur(10px); color: var(--sg-ink);
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+      display: none;
+    }
+    .sg-panel.open { display: block; }
+    .sg-panel h2 { margin: 0 0 4px; font-family: var(--sg-serif); font-weight: 600; font-size: 19px; letter-spacing: 0.01em; }
+    .sg-panel .sub { margin: 0 0 12px; color: var(--sg-muted); font-size: 11.5px; line-height: 1.6; }
+    .sg-panel .meta { display: grid; grid-template-columns: auto 1fr; gap: 5px 10px; margin: 0 0 12px; font-size: 11.5px; }
+    .sg-panel .meta dt { color: var(--sg-muted); }
+    .sg-panel .meta dd { margin: 0; overflow-wrap: anywhere; }
+    .sg-panel a { color: var(--sg-accent); text-decoration: none; border-bottom: 1px solid rgba(217, 137, 79, 0.35); }
+    .sg-panel a:hover { border-bottom-color: var(--sg-accent); }
+    .sg-panel .section { margin-top: 12px; padding-top: 11px; border-top: 1px solid var(--sg-line); }
+    .sg-panel .section-title { margin: 0 0 7px; color: var(--sg-muted); font-size: 10.5px; letter-spacing: 0.12em; text-transform: uppercase; }
+    .sg-panel ul { margin: 0; padding: 0; list-style: none; font-size: 11.5px; line-height: 1.7; }
+    .sg-panel .licenses li { margin-bottom: 3px; }
+    .sg-panel .primary-btn {
+      margin-top: 9px; width: 100%; padding: 8px 10px; border-radius: 8px;
+      border: 1px solid rgba(217, 137, 79, 0.45); background: rgba(217, 137, 79, 0.1);
+      color: var(--sg-accent); font-family: var(--sg-mono); font-size: 11.5px; cursor: pointer;
+      transition: background 0.16s ease;
+    }
+    .sg-panel .primary-btn:hover { background: rgba(217, 137, 79, 0.2); }
+    .sg-panel .primary-btn:disabled { opacity: 0.45; cursor: wait; }
+    .sg-panel .hint { margin-top: 7px; color: var(--sg-muted); font-size: 10.5px; line-height: 1.55; }
+    #loading {
+      position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 12px; text-align: center;
+      padding: 32px; background:
+        radial-gradient(ellipse at 50% 40%, rgba(93, 38, 17, 0.36), transparent 58%),
+        radial-gradient(ellipse at 50% 64%, rgba(32, 50, 42, 0.28), transparent 62%),
+        #090a0b;
+      transition: opacity 0.55s ease, visibility 0.55s ease;
+    }
+    #loading.hidden { opacity: 0; visibility: hidden; pointer-events: none; }
+    #loading .eyebrow { margin: 0; color: var(--sg-accent); font-size: 11px; letter-spacing: 0.24em; text-transform: uppercase; }
+    #loading .title { font-family: var(--sg-serif); font-weight: 600; font-size: clamp(32px, 5.4vw, 58px); letter-spacing: 0.03em; line-height: 1.06; margin: 0; }
+    #loading .subtitle { margin: 0; color: var(--sg-muted); font-size: 12px; letter-spacing: 0.06em; }
+    #loading .progress { width: min(420px, 78vw); margin-top: 12px; }
+    #loading .track { width: 100%; height: 3px; background: rgba(231, 226, 214, 0.13); border-radius: 2px; overflow: hidden; }
+    #loading .fill { height: 100%; width: 0%; background: var(--sg-accent); transition: width 0.18s ease; }
+    #loading .status { min-height: 18px; margin-top: 9px; color: var(--sg-muted); font-size: 11.5px; }
+    #loading .hint { margin: 4px 0 0; color: rgba(155, 148, 135, 0.75); font-size: 10.5px; }
+    #loading .error { max-width: 560px; color: #f0b6a6; font-size: 12px; line-height: 1.75; display: none; }
+    #loading .retry-btn {
+      display: none; margin-top: 8px; padding: 8px 18px; border-radius: 8px; cursor: pointer;
+      border: 1px solid rgba(217, 137, 79, 0.55); background: rgba(217, 137, 79, 0.14);
+      color: var(--sg-accent); font-family: var(--sg-mono); font-size: 12px;
+      transition: background 0.16s ease;
+    }
+    #loading .retry-btn:hover { background: rgba(217, 137, 79, 0.26); }
+    #loading.failed .progress, #loading.failed .hint { display: none; }
+    #loading.failed .error { display: block; }
+    #loading.failed .retry-btn { display: inline-flex; }
+    #loading.failed .status { display: none; }
+    @media (prefers-reduced-motion: reduce) { .sg-top { transition: none; } #loading .fill { transition: none; } }
+  </style>
+</head>
+<body>
+  <canvas id="canvas" tabindex="-1" aria-label="Cataclysm: Dark Days Ahead game screen"></canvas>
+
+  <div class="sg-top sg-ui">
+    <a class="sg-brand" href="https://loong.me.uk" title="Back to Syntax Garden">
+      <span class="dot"></span><span>Syntax Garden</span>
+      <span class="sep">/</span>
+      <span class="name">Cataclysm: Dark Days Ahead</span>
+    </a>
+    <div class="sg-actions">
+      <span class="sg-chip" id="version-chip">loading…</span>
+      <button class="sg-btn" id="fullscreen-btn" type="button" title="Fullscreen" aria-label="Toggle fullscreen">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M21 16v3a2 2 0 0 1-2 2h-3"/></svg>
+      </button>
+      <button class="sg-btn" id="info-btn" type="button" title="About & controls" aria-label="About and controls" aria-expanded="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.5h.01"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <aside class="sg-panel sg-ui" id="info-panel" aria-label="About Cataclysm: Dark Days Ahead">
+    <h2>Cataclysm: Dark Days Ahead</h2>
+    <p class="sub" id="info-subtitle">An open-world survival roguelike. Scavenge, craft, build, drive, mutate, and try to stay alive in a procedurally generated post-apocalyptic world.</p>
+    <dl class="meta">
+      <dt>Version</dt><dd id="meta-version">—</dd>
+      <dt>Source</dt><dd><a id="meta-source" href="#" target="_blank" rel="noreferrer">GitHub</a></dd>
+      <dt>License</dt><dd id="meta-license">—</dd>
+      <dt>Built</dt><dd id="meta-built">—</dd>
+    </dl>
+    <div class="section">
+      <p class="section-title">Language</p>
+      <ul>
+        <li>First launch opens a language dialog: choose <strong>中文 (天朝)</strong> or <strong>Русский</strong> (English is also available).</li>
+        <li>Changed your mind later? Switch anytime in-game under <strong>Settings → Language</strong>, then confirm the restart prompt.</li>
+      </ul>
+    </div>
+    <div class="section">
+      <p class="section-title">Controls</p>
+      <ul>
+        <li>Mouse and keyboard are supported; the full keybinding list is in-game under <strong>Settings → Keybindings</strong> (or press <strong>?</strong> in-game).</li>
+        <li>Desktop browser and keyboard are recommended. The game world runs entirely in WebAssembly on this page.</li>
+      </ul>
+    </div>
+    <div class="section">
+      <p class="section-title">Saves & license</p>
+      <p class="sub">Saves and settings stay on this device in your browser’s IndexedDB; nothing is uploaded. Exporting writes a local <code>saves.zip</code>.</p>
+      <button class="primary-btn" id="export-saves" type="button">Export saves (.zip)</button>
+      <p class="hint" id="export-hint"></p>
+      <ul class="licenses" id="meta-licenses"></ul>
+    </div>
+  </aside>
+
+  <div id="loading" role="status" aria-live="polite">
+    <p class="eyebrow">Syntax Garden · hidden arcade</p>
+    <h1 class="title">Cataclysm<br>Dark Days Ahead</h1>
+    <p class="subtitle" id="loading-subtitle">Loading WebAssembly build…</p>
+    <div class="progress">
+      <div class="track"><div class="fill" id="progress-fill"></div></div>
+      <div class="status" id="loading-status">Fetching build manifest…</div>
+    </div>
+    <p class="hint">This is a desktop-oriented open-source game; the first load fetches the complete world data and may take a little while. On first launch you can pick English, 中文 or Русский.</p>
+    <div class="error" id="loading-error"></div>
+    <button class="retry-btn" id="retry-btn" type="button">Retry download</button>
+  </div>
+
+  <script>
+    (function () {
+      'use strict'
+      const $ = (id) => document.getElementById(id)
+      const canvas = $('canvas')
+      const loading = $('loading')
+      const loadingStatus = $('loading-status')
+      const loadingError = $('loading-error')
+      const progressFill = $('progress-fill')
+      const infoPanel = $('info-panel')
+      const infoBtn = $('info-btn')
+      const fullscreenBtn = $('fullscreen-btn')
+      const exportBtn = $('export-saves')
+      const exportHint = $('export-hint')
+      const retryBtn = $('retry-btn')
+      retryBtn.addEventListener('click', () => window.location.reload())
+
+      let hideUiTimer = null
+      const wakeUi = () => {
+        document.body.classList.remove('ui-idle')
+        if (hideUiTimer) clearTimeout(hideUiTimer)
+        hideUiTimer = setTimeout(() => {
+          if (!infoPanel.classList.contains('open')) document.body.classList.add('ui-idle')
+        }, 2600)
+      }
+      // 使用捕获阶段，避免游戏 canvas 拦截指针事件后顶栏无法唤醒
+      window.addEventListener('pointermove', wakeUi, { capture: true, passive: true })
+      window.addEventListener('mousemove', wakeUi, { capture: true, passive: true })
+      window.addEventListener('pointerdown', wakeUi, { capture: true, passive: true })
+      window.addEventListener('keydown', wakeUi, { capture: true, passive: true })
+      wakeUi()
+
+      const setInfoOpen = (open) => {
+        infoPanel.classList.toggle('open', open)
+        infoBtn.setAttribute('aria-expanded', String(open))
+        if (open) {
+          document.body.classList.remove('ui-idle')
+          if (hideUiTimer) clearTimeout(hideUiTimer)
+        } else {
+          wakeUi()
+        }
+      }
+      infoBtn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        setInfoOpen(!infoPanel.classList.contains('open'))
+      })
+      document.addEventListener('pointerdown', (e) => {
+        if (!infoPanel.classList.contains('open')) return
+        if (infoPanel.contains(e.target) || infoBtn.contains(e.target)) return
+        setInfoOpen(false)
+      })
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && infoPanel.classList.contains('open')) {
+          e.stopImmediatePropagation()
+          setInfoOpen(false)
+        }
+      }, true)
+
+      const syncFullscreen = () => {
+        const on = Boolean(document.fullscreenElement)
+        fullscreenBtn.setAttribute('aria-pressed', String(on))
+        fullscreenBtn.title = on ? 'Exit fullscreen' : 'Fullscreen'
+      }
+      fullscreenBtn.addEventListener('click', async () => {
+        try {
+          if (document.fullscreenElement) await document.exitFullscreen()
+          else await document.documentElement.requestFullscreen()
+        } catch (err) {
+          console.warn('Fullscreen unavailable', err)
+        }
+      })
+      document.addEventListener('fullscreenchange', syncFullscreen)
+
+      canvas.addEventListener('contextmenu', (e) => e.preventDefault())
+      canvas.addEventListener('pointerdown', () => canvas.focus())
+
+      const showError = (message) => {
+        loading.classList.add('failed')
+        loading.classList.remove('hidden')
+        loadingError.textContent = message
+        console.error(message)
+      }
+
+      const formatDate = (value) => {
+        if (!value) return '—'
+        const date = new Date(value)
+        return Number.isNaN(date.getTime()) ? String(value) : date.toISOString().slice(0, 10)
+      }
+      const formatMiB = (bytes) => (bytes / 1024 / 1024).toFixed(1) + ' MiB'
+
+      let Module = null
+
+      function setupSettings(manifest) {
+        $('version-chip').textContent = manifest.tag
+        $('meta-version').textContent = manifest.version + (manifest.commitShort ? ' (' + manifest.commitShort + ')' : '')
+        const sourceLink = $('meta-source')
+        sourceLink.href = manifest.sourceUrl || manifest.releaseUrl || '#'
+        sourceLink.textContent = manifest.tag + ' on GitHub'
+        $('meta-license').textContent = manifest.license || '—'
+        $('meta-built').textContent = formatDate(manifest.builtAt)
+        $('loading-subtitle').textContent = 'Official stable release ' + manifest.tag + ' · ' + (manifest.version || '')
+        const licenseContainer = $('meta-licenses')
+        licenseContainer.innerHTML = ''
+        for (const item of manifest.licenses || []) {
+          const li = document.createElement('li')
+          const a = document.createElement('a')
+          a.href = item.url
+          a.target = '_blank'
+          a.rel = 'noreferrer'
+          a.textContent = item.label
+          li.appendChild(a)
+          licenseContainer.appendChild(li)
+        }
+        const licenseLi = document.createElement('li')
+        const licenseLink = document.createElement('a')
+        licenseLink.href = manifest.licenseUrl || '#'
+        licenseLink.target = '_blank'
+        licenseLink.rel = 'noreferrer'
+        licenseLink.textContent = 'upstream license'
+        licenseLi.appendChild(licenseLink)
+        licenseContainer.appendChild(licenseLi)
+      }
+
+      // 单个分片下载：网络中断（Chromium 会抛 "network error"）或长时间无数据时自动重试。
+      // Cloudflare Pages 对 Range 返回 200 而不是 206，所以每次重试都重新拉取这一小片。
+      async function fetchChunk(url, expectedSize, onBytes) {
+        const maxAttempts = 6
+        let lastError = null
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+          const controller = new AbortController()
+          let idleTimer = null
+          let counted = 0
+          const resetIdle = () => {
+            if (idleTimer) clearTimeout(idleTimer)
+            idleTimer = setTimeout(() => controller.abort(), 20000)
+          }
+          try {
+            resetIdle()
+            const bust = attempt > 1 ? (url.includes('?') ? '&' : '?') + 'retry=' + attempt : ''
+            const res = await fetch(url + bust, { signal: controller.signal, cache: 'no-store' })
+            if (!res.ok) throw new Error('HTTP ' + res.status)
+            let bytes
+            if (res.body && res.body.getReader) {
+              const reader = res.body.getReader()
+              const chunks = []
+              let size = 0
+              while (true) {
+                resetIdle()
+                const { done, value } = await reader.read()
+                if (done) break
+                if (!value || !value.length) continue
+                chunks.push(value)
+                size += value.length
+                counted += value.length
+                onBytes(value.length)
+                if (expectedSize != null && size > expectedSize) {
+                  try { await reader.cancel() } catch (_) {}
+                  throw new Error('chunk larger than expected')
+                }
+              }
+              bytes = new Uint8Array(size)
+              let offset = 0
+              for (const chunk of chunks) {
+                bytes.set(chunk, offset)
+                offset += chunk.length
+              }
+            } else {
+              const buf = await res.arrayBuffer()
+              bytes = new Uint8Array(buf)
+              counted += bytes.length
+              onBytes(bytes.length)
+            }
+            if (idleTimer) clearTimeout(idleTimer)
+            if (expectedSize != null && bytes.length !== expectedSize) {
+              throw new Error('expected ' + expectedSize + ' bytes, got ' + bytes.length)
+            }
+            return bytes
+          } catch (err) {
+            if (idleTimer) clearTimeout(idleTimer)
+            lastError = err
+            if (counted) onBytes(-counted)
+            try { controller.abort() } catch (_) {}
+            if (attempt < maxAttempts) {
+              const wait = Math.min(5000, 500 * Math.pow(2, attempt - 1)) + Math.floor(Math.random() * 300)
+              await new Promise((resolve) => setTimeout(resolve, wait))
+            }
+          }
+        }
+        const reason = lastError && lastError.message ? lastError.message : String(lastError)
+        throw new Error('chunk failed after ' + maxAttempts + ' attempts (' + reason + ')')
+      }
+
+      // 从 build 产物的多个 4 MiB 分片按顺序拼接成 ArrayBuffer；同一资源内并发 2 片，失败自动重试。
+      async function fetchAsset(info, onBytes) {
+        const urls = info.urls.map((u) => new URL(u, document.baseURI).href)
+        const expectedSizes = info.sizes || urls.map(() => null)
+        const results = new Array(urls.length)
+        let cursor = 0
+        const worker = async () => {
+          while (true) {
+            const index = cursor++
+            if (index >= urls.length) return
+            results[index] = await fetchChunk(urls[index], expectedSizes[index], onBytes)
+          }
+        }
+        const workers = Math.min(2, urls.length)
+        await Promise.all(Array.from({ length: workers }, () => worker()))
+        const total = results.reduce((sum, part) => sum + part.length, 0)
+        if (total !== info.size) {
+          throw new Error('asset size mismatch: expected ' + info.size + ', got ' + total)
+        }
+        const out = new Uint8Array(total)
+        let offset = 0
+        for (const part of results) {
+          out.set(part, offset)
+          offset += part.length
+        }
+        return out.buffer
+      }
+
+      function loadScript(src) {
+        return new Promise((resolve, reject) => {
+          const script = document.createElement('script')
+          script.src = src
+          script.async = false
+          script.onload = () => resolve()
+          script.onerror = () => reject(new Error('Could not load ' + src))
+          document.body.appendChild(script)
+        })
+      }
+
+      // 导出 /home/web_user/.cataclysm-dda 到未压缩 ZIP（store），不依赖外部 CDN
+      function buildZip(entries) {
+        const encoder = new TextEncoder()
+        const crcTable = new Uint32Array(256)
+        for (let n = 0; n < 256; n++) {
+          let c = n
+          for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+          crcTable[n] = c >>> 0
+        }
+        const crc32 = (bytes) => {
+          let c = 0xffffffff
+          for (let i = 0; i < bytes.length; i++) c = crcTable[(c ^ bytes[i]) & 0xff] ^ (c >>> 8)
+          return (c ^ 0xffffffff) >>> 0
+        }
+        const localParts = []
+        const centralParts = []
+        let offset = 0
+        for (const entry of entries) {
+          const nameBytes = encoder.encode(entry.name)
+          const data = entry.data
+          const crc = crc32(data)
+          const local = new Uint8Array(30 + nameBytes.length)
+          const lv = new DataView(local.buffer)
+          lv.setUint32(0, 0x04034b50, true)
+          lv.setUint16(4, 20, true)
+          lv.setUint16(6, 0x0800, true)
+          lv.setUint16(8, 0, true)
+          lv.setUint16(10, 0, true)
+          lv.setUint16(12, 0, true)
+          lv.setUint32(14, crc, true)
+          lv.setUint32(18, data.length, true)
+          lv.setUint32(22, data.length, true)
+          lv.setUint16(26, nameBytes.length, true)
+          lv.setUint16(28, 0, true)
+          local.set(nameBytes, 30)
+          localParts.push(local, data)
+
+          const central = new Uint8Array(46 + nameBytes.length)
+          const cv = new DataView(central.buffer)
+          cv.setUint32(0, 0x02014b50, true)
+          cv.setUint16(4, 20, true)
+          cv.setUint16(6, 20, true)
+          cv.setUint16(8, 0x0800, true)
+          cv.setUint16(10, 0, true)
+          cv.setUint16(12, 0, true)
+          cv.setUint16(14, 0, true)
+          cv.setUint32(16, crc, true)
+          cv.setUint32(20, data.length, true)
+          cv.setUint32(24, data.length, true)
+          cv.setUint16(28, nameBytes.length, true)
+          cv.setUint16(30, 0, true)
+          cv.setUint16(32, 0, true)
+          cv.setUint16(34, 0, true)
+          cv.setUint16(36, 0, true)
+          cv.setUint32(38, 0, true)
+          cv.setUint32(42, offset, true)
+          central.set(nameBytes, 46)
+          centralParts.push(central)
+          offset += local.length + data.length
+        }
+        const centralSize = centralParts.reduce((sum, p) => sum + p.length, 0)
+        const end = new Uint8Array(22)
+        const ev = new DataView(end.buffer)
+        ev.setUint32(0, 0x06054b50, true)
+        ev.setUint16(8, entries.length, true)
+        ev.setUint16(10, entries.length, true)
+        ev.setUint32(12, centralSize, true)
+        ev.setUint32(16, offset, true)
+        return new Blob([...localParts, ...centralParts, end], { type: 'application/zip' })
+      }
+
+      function setupExport() {
+        exportBtn.addEventListener('click', async () => {
+          if (!Module || !Module.FS) {
+            exportHint.textContent = 'The game has not finished loading yet.'
+            return
+          }
+          exportBtn.disabled = true
+          exportHint.textContent = 'Collecting saves…'
+          try {
+            const FS = Module.FS
+            const rootPath = '/home/web_user/.cataclysm-dda'
+            const entries = []
+            const isRealDir = (p) => p !== '.' && p !== '..'
+            const recurse = (fsPath, zipPath) => {
+              if (!FS.analyzePath(fsPath).exists) return
+              for (const entry of FS.readdir(fsPath).filter(isRealDir)) {
+                const childFs = fsPath + '/' + entry
+                const childZip = zipPath ? zipPath + '/' + entry : entry
+                const stat = FS.stat(childFs)
+                if (FS.isDir(stat.mode)) recurse(childFs, childZip)
+                else if (FS.isFile(stat.mode)) {
+                  entries.push({ name: childZip, data: new Uint8Array(FS.readFile(childFs)) })
+                }
+              }
+            }
+            recurse(rootPath, '')
+            if (!entries.length) {
+              exportHint.textContent = 'No saves yet — start a game first.'
+              return
+            }
+            const blob = buildZip(entries)
+            const url = URL.createObjectURL(blob)
+            const a = document.createElement('a')
+            a.href = url
+            a.download = 'cdda-saves.zip'
+            document.body.appendChild(a)
+            a.click()
+            a.remove()
+            setTimeout(() => URL.revokeObjectURL(url), 30000)
+            exportHint.textContent = 'Exported ' + entries.length + ' file(s) as cdda-saves.zip.'
+          } catch (err) {
+            exportHint.textContent = 'Export failed: ' + (err.message || String(err))
+          } finally {
+            exportBtn.disabled = false
+          }
+        })
+      }
+
+      async function boot() {
+        let manifest
+        try {
+          const res = await fetch(new URL('manifest.json', document.baseURI).href, { cache: 'no-store' })
+          if (!res.ok) throw new Error('HTTP ' + res.status)
+          manifest = await res.json()
+        } catch (err) {
+          showError('Could not load manifest.json. ' + (err.message || String(err)))
+          return
+        }
+        setupSettings(manifest)
+        setupExport()
+
+        const findRole = (role) => Object.entries(manifest.files || {})
+          .filter(([, info]) => info.role === role)
+          .map(([name, info]) => ({ name, ...info }))
+        const entry = findRole('entry')[0]
+        const dataLoader = findRole('dataLoader')[0]
+        const wasm = findRole('wasm')[0]
+        const data = findRole('data')[0]
+        if (!entry || !dataLoader || !wasm || !data) {
+          showError('The build manifest is missing required files (entry / dataLoader / wasm / data). Re-run games/scripts/build-cdda.sh.')
+          return
+        }
+        const versionDir = new URL(entry.urls[0], document.baseURI).href.replace(/[^/]*$/, '')
+        const totalBytes = wasm.size + data.size
+        let loadedBytes = 0
+        let phase = 'engine'
+        const paint = () => {
+          const pct = Math.min(100, Math.round((loadedBytes / totalBytes) * 100))
+          progressFill.style.width = pct + '%'
+          loadingStatus.textContent = 'Downloading ' + phase + ' · ' + formatMiB(loadedBytes) + ' / ' + formatMiB(totalBytes) + ' (' + pct + '%)'
+        }
+        paint()
+
+        let wasmBuf, dataBuf
+        try {
+          phase = 'engine & world data'
+          paint()
+          const wasmPromise = fetchAsset(wasm, (n) => { loadedBytes += n; paint() })
+          const dataPromise = fetchAsset(data, (n) => { loadedBytes += n; paint() })
+          ;[wasmBuf, dataBuf] = await Promise.all([wasmPromise, dataPromise])
+        } catch (err) {
+          showError('Could not download game assets: ' + (err.message || String(err)))
+          return
+        }
+
+        progressFill.style.width = '100%'
+        loadingStatus.textContent = 'Starting game engine…'
+
+        let revealed = false
+        const revealGame = () => {
+          if (revealed) return
+          revealed = true
+          progressFill.style.width = '100%'
+          loading.classList.add('hidden')
+        }
+        // 首次启动会出现语言选择框，它早于主菜单的 menuready 事件；
+        // 因此在引擎运行时初始化/状态清空后就揭开加载层，避免遮住语言选择。
+        window.addEventListener('menuready', revealGame, { once: true })
+        window.addEventListener('error', (e) => {
+          if (!loading.classList.contains('hidden')) {
+            showError('Game error: ' + (e.message || 'unknown error'))
+          }
+        })
+        window.addEventListener('unhandledrejection', (e) => {
+          if (!loading.classList.contains('hidden')) {
+            showError('Game error: ' + (e.reason && e.reason.message ? e.reason.message : String(e.reason)))
+          }
+        })
+        window.onbeforeunload = (e) => {
+          if (window.game_unsaved) e.preventDefault()
+        }
+
+        Module = {
+          canvas: canvas,
+          wasmBinary: wasmBuf,
+          getPreloadedPackage: () => dataBuf,
+          locateFile: (file) => versionDir + file,
+          setStatus: (text) => {
+            if (text) {
+              loadingStatus.textContent = text
+            } else {
+              if (!loading.classList.contains('hidden')) loadingStatus.textContent = 'Starting…'
+              setTimeout(revealGame, 120)
+            }
+          },
+          onRuntimeInitialized: function () {
+            if (Module) Module.runtimeInitialized = true
+            setTimeout(revealGame, 250)
+          },
+          totalDependencies: 0,
+          monitorRunDependencies: function (left) {
+            this.totalDependencies = Math.max(this.totalDependencies, left)
+            if (left) Module.setStatus('Preparing… (' + (this.totalDependencies - left) + '/' + this.totalDependencies + ')')
+            else if (!loading.classList.contains('hidden')) loadingStatus.textContent = 'Opening the wasteland…'
+          },
+          print: (text) => console.log('[cdda]', text),
+          printErr: (text) => console.warn('[cdda]', text),
+          onAbort: (what) => {
+            showError('Cataclysm aborted: ' + (what || 'see browser console for details'))
+          },
+        }
+        window.Module = Module
+
+        try {
+          await loadScript(dataLoader.urls[0])
+          await loadScript(entry.urls[0])
+        } catch (err) {
+          showError(err.message || String(err))
+        }
+      }
+
+      boot().catch((err) => showError(err && err.message ? err.message : String(err)))
+    })()
+  </script>
+</body>
+</html>

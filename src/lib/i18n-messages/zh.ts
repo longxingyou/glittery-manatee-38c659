@@ -132,6 +132,11 @@ export const zh = {
   'games.2048.desc': '合并数字到 2048',
   'games.sudoku.name': '数独',
   'games.sudoku.desc': 'Simon Tatham 逻辑谜题',
+  'games.standalone.hint': '这是一款在独立页面运行的完整版游戏，点击下方按钮在新标签页打开。',
+  'games.cdda.name': '大灾变：黑暗之日',
+  'games.cdda.desc': '末日生存 roguelike · 官方稳定版完整移植',
+  'games.brogue.name': 'Brogue CE',
+  'games.brogue.desc': '经典地牢 roguelike · 完整图形版',
 
   // ── 第一方小游戏：什么打败什么（/play/beats）──
 

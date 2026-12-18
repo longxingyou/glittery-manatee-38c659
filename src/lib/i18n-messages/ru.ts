@@ -128,6 +128,11 @@ export const ru = {
   'games.2048.desc': 'Объединяйте числа до 2048',
   'games.sudoku.name': 'Судоку',
   'games.sudoku.desc': 'Логические головоломки Simon Tatham',
+  'games.standalone.hint': 'Эта полноценная игра работает на отдельной странице. Откройте её в новой вкладке ниже.',
+  'games.cdda.name': 'Cataclysm: Dark Days Ahead',
+  'games.cdda.desc': 'Рогалик о выживании после апокалипсиса · полная стабильная версия',
+  'games.brogue.name': 'Brogue CE',
+  'games.brogue.desc': 'Тактический подземельный рогалик · полная графическая версия',
 
   // ── собственная мини-игра: Что побеждает что (/play/beats) ──
 

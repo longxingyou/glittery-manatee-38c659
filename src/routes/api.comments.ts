@@ -4,7 +4,6 @@ import { z } from 'zod'
 
 import * as dbApi from '../../db/index.js'
 import { comments } from '../../db/schema.js'
-import { renderMarkdown } from '../lib/markdown.js'
 import { LESSONS } from '../lib/lessons.js'
 import { PUBLIC_SECTIONS } from '../lib/public-sections.js'
 import { getEnv, getPublicOrigin, runInBackground } from '../lib/server-env.js'
@@ -51,8 +50,20 @@ const commentSchema = z.object({
 function xmlEscape(s: string) {
   return s.replace(/[&<>'"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&apos;', '"': '&quot;' }[c]!))
 }
-function stripTags(html: string) {
-  return html.replace(/<\/?[^>]+(>|$)/g, '').replace(/\s+/g, ' ').trim()
+// 轻量 markdown → 纯文本摘要：RSS / JSON Feed 只需纯文本摘要，
+// 不调 renderMarkdown —— 渲染 50 篇全文会把 Worker 单请求 CPU 撑爆（秒级），
+// 触发 1102 超限并导致 SWR 缓存永远建不起来。优先用 summary（短）。
+function mdExcerpt(src: string, max: number): string {
+  const text = src
+    .replace(/```[\s\S]*?```/g, ' ') // 围栏代码块
+    .replace(/`([^`]*)`/g, '$1') // 行内代码保留内容
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '') // 图片
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1') // 链接保留文字
+    .replace(/<[^>]+>/g, '') // HTML 标签
+    .replace(/[*_>#~]/g, '') // 强调 / 标题 / 引用 / 删除线标记
+    .replace(/\s+/g, ' ')
+    .trim()
+  return text.slice(0, max)
 }
 function filenameHeader(filename: string) {
   const encoded = encodeURIComponent(filename).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
@@ -106,8 +117,7 @@ async function buildRssXml(request: Request, lang: PostLanguage): Promise<{ xml:
   // 与首页完全相同的折叠逻辑：同一翻译组只保留当前语言版本（缺译本按 en/组内回退）
   const items = foldPostsForLang(posts, lang).slice(0, 50).map((post) => {
     const link = `${feedOrigin}/posts/${encodeURIComponent(post.slug)}`
-    const html = renderMarkdown(post.content || post.summary || '')
-    const description = stripTags(html).slice(0, 500)
+    const description = mdExcerpt(post.summary || post.content || '', 500)
     const pubDate = isNaN(new Date(post.date).getTime())
       ? new Date().toUTCString()
       : new Date(post.date).toUTCString()
@@ -225,7 +235,7 @@ async function buildFeedJson(request: Request, lang: PostLanguage): Promise<{ js
       url: link,
       title: post.title,
       summary: post.summary || undefined,
-      content_text: stripTags(renderMarkdown(post.content || post.summary || '')).slice(0, 2000),
+      content_text: mdExcerpt(post.summary || post.content || '', 2000),
       ...(Number.isFinite(published.getTime()) ? { date_published: published.toISOString() } : {}),
       ...(modified && Number.isFinite(modified.getTime()) ? { date_modified: modified.toISOString() } : {}),
       tags: post.categories,

@@ -10,7 +10,7 @@ import { CommentSection } from '@/components/comment-section'
 import { ScrollOrb } from '@/components/scroll-orb'
 import { AttachmentPanel, publicServerFns } from '@/components/public-fns'
 import { getPostSiblings, seriesSlug, DEFAULT_SITE_TITLE, DEFAULT_POST_AUTHOR, type PostData } from '@/lib/utils'
-import { renderMarkdown, extractHeadingsFromHtml } from '@/lib/markdown'
+import { renderMarkdown } from '@/lib/markdown'
 import { ensureMathForSource } from '@/lib/markdown-math'
 import { isBookmarked, recordRead, subscribeLocalReading, toggleBookmark } from '@/lib/local-reading'
 import { useMermaidLazy } from '@/lib/use-mermaid'
@@ -157,14 +157,29 @@ function RouteComponent() {
   // 彩蛋下载菜单（hooks 必须置顶，不能放在条件分支内）
   const eggFrameRef = useRef<HTMLIFrameElement>(null)
   const [eggMenuOpen, setEggMenuOpen] = useState(false)
-  useMermaidLazy(articleRef)
+  // 正文 HTML（客户端渲染，见下方 useEffect）。声明提前，以便作为 deps
+  // 传给 useMermaidLazy：正文延迟渲染后需重扫 mermaid 节点，否则图表不渲染。
+  const [articleHtml, setArticleHtml] = useState('')
+  useMermaidLazy(articleRef, [articleHtml])
   useCodeBlockTools(articleRef, post.slug)
   useTableTools(articleRef, post.slug)
   const lightbox = useArticleImageLightbox(articleRef)
-  // markdown 产物一次计算、两处复用（正文渲染 + SSR 大纲提取），
-  // 使大纲按钮直接进入首屏 HTML（不依赖水合，弱网下也可见）
-  const articleHtml = useMemo(() => renderMarkdown(post.content, 0, { codeTools: true }), [post.content])
-  const initialHeadings = useMemo(() => extractHeadingsFromHtml(articleHtml), [articleHtml])
+  // 正文改为客户端渲染：免费层 Worker 单请求 CPU 仅 10ms，而 renderMarkdown
+  // 整篇正文（含 KaTeX）动辄 100–250ms，放在 SSR 里会触发 1102 超限并被杀，
+  // 且缓存永远建不起来（首次渲染即超时）。SSR 只输出外壳（CPU <5ms），
+  // 正文在水合后渲染；大纲不再服务端预提取，改由 ArticleOutline 的
+  // MutationObserver 在正文挂载后自愈提取。
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      // 有公式时先等 KaTeX chunk 加载完再渲染，否则公式会停在 .katex-pending
+      // 占位（该占位无自动替换机制）；无公式时 ensureMathForSource 立即返回。
+      await ensureMathForSource(post.content)
+      if (cancelled) return
+      setArticleHtml(renderMarkdown(post.content, 0, { codeTools: true }))
+    })()
+    return () => { cancelled = true }
+  }, [post.content])
   // 待办数量：Obsidian callout `> [!todo]` 与常见 `TODO:` 行都算，只作提示不阻断阅读
   const postSeries = useMemo(() => {
     const slug = seriesSlug(post.series)
@@ -442,7 +457,7 @@ function RouteComponent() {
           <AttachmentPanel postSlug={post.slug} />
           <CommentSection postSlug={post.slug} />
           </article>
-          <ArticleOutline containerRef={articleRef} docId={post.slug} initialHeadings={initialHeadings} />
+          <ArticleOutline containerRef={articleRef} docId={post.slug} initialHeadings={[]} />
           <ScrollOrb targetRef={articleRef} />
           <ArticleImageLightbox image={lightbox.image} onClose={lightbox.close} />
         </div>

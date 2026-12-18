@@ -271,10 +271,13 @@ function withSecurityHeaders(response: Response, request: Request, routePath: st
 const HTML_MEM_TTL_MS = 30_000
 const HTML_DEGRADED_MEM_TTL_MS = 3_000 // DB 降级页仅极短缓存，挡住同 isolate 并发雪崩
 const HTML_EDGE_TTL_S = 3600
-const HTML_KV_TTL_S = 3600
-// KV 写入节流：同一 isolate 内同一路径 10 分钟最多写一次，
-// 防止冷 colo 首访风暴把 1000 次/天的写额度快速消耗掉
-const HTML_KV_WRITE_THROTTLE_MS = 600_000
+// KV TTL 24h：外壳（尤其文章页改 CSR 后）变化极慢，长 TTL 让跨 colo 命中窗口
+// 从 1h 拉到 24h —— 不同 colo 访客在 24h 内都能读到首个 colo 写入的副本，
+// 避免各 colo 各自 MISS→SSR→重写；这正是 KV 写额度随流量暴涨的主因。
+const HTML_KV_TTL_S = 86400
+// KV 写入节流：同一 isolate 内同一路径 1 小时最多写一次（与 edge TTL 对齐），
+// 防止冷 colo 首访风暴把 1000 次/天的写额度快速消耗掉。
+const HTML_KV_WRITE_THROTTLE_MS = 3_600_000
 const htmlMemCache = new TtlCache<string>(30)
 const htmlKvWriteMark = new TtlCache<1>(200)
 

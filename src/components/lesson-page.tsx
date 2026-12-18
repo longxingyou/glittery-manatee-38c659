@@ -4,6 +4,7 @@ import { Link } from '@tanstack/react-router'
 import { ArrowLeft, ArrowRight, ChevronLeft, ListTree, Printer, RefreshCw, X } from 'lucide-react'
 import { useT } from '../lib/i18n'
 import { extractHeadingsFromHtml, renderMarkdown } from '../lib/markdown'
+import { ensureMathForSource } from '../lib/markdown-math'
 import { useTableTools } from './table-tools'
 import type { OutlineHeading } from './article-outline'
 import {
@@ -110,26 +111,32 @@ export function LessonPage({ les, source }: { les: LessonMeta; source?: string }
     try { localStorage.setItem(LESSON_LAST_KEY, les.id) } catch { /* 隐私模式等，忽略 */ }
   }, [les.id])
 
-  const html = React.useMemo(
-    // headingShift=1：与「语法手册」一致，正文从 h2 起步，避免与页面 h1 冲突
-    () => {
-      if (!source) return ''
-      // 配图：讲义里写 ![](fig1.png) / ![[fig1.png]] 即可，取 src/assets/lessons/
+  // 正文改客户端渲染：免费层 Worker 单请求 CPU 仅 10ms，而 renderMarkdown
+  // 整篇讲义动辄 100–250ms，放在 SSR 里会触发 1102 超限并被杀，
+  // 且缓存永远建不起来（首次渲染即超时）。SSR 只输出外壳，正文水合后渲染。
+  const [html, setHtml] = React.useState('')
+  React.useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      // 有公式时先等 KaTeX chunk 加载完再渲染，否则公式停在 .katex-pending 占位。
+      await ensureMathForSource(source || '')
+      if (cancelled) return
+      if (!source) { setHtml(''); return }
       const rendered = renderMarkdown(source, 1, {
         resolveImage: (href) => resolveLessonImage(href),
-        // 课程语料约定：`пе́рв**ое** января́` 的词尾强调在代码徽章内也渲染
         inlineCodeEmphasis: true,
       })
-      return book?.subject === 'russian' ? stressHtml(rendered) : rendered
-    },
-    [source, book?.subject],
-  )
+      if (cancelled) return
+      setHtml(book?.subject === 'russian' ? stressHtml(rendered) : rendered)
+    })()
+    return () => { cancelled = true }
+  }, [source, book?.subject])
 
-  // 大纲直接从渲染产物提取：服务端即可得，弱网下不必等水合
-  const headings = React.useMemo(
-    () => extractHeadingsFromHtml(html, BODY_MIN_LEVEL, BODY_MAX_LEVEL),
-    [html],
-  )
+  // 大纲从客户端渲染产物提取：正文渲染后更新，useActiveSection 会随之重算。
+  const [headings, setHeadings] = React.useState<OutlineHeading[]>([])
+  React.useEffect(() => {
+    setHeadings(extractHeadingsFromHtml(html, BODY_MIN_LEVEL, BODY_MAX_LEVEL))
+  }, [html])
   const activeId = useActiveSection(headings, les.id)
   useTableTools(bodyRef, les.id)
 

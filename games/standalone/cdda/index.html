@@ -585,8 +585,8 @@
           progressFill.style.width = '100%'
           loading.classList.add('hidden')
         }
-        // 首次启动会出现语言选择框，它早于主菜单的 menuready 事件；
-        // 因此在引擎运行时初始化/状态清空后就揭开加载层，避免遮住语言选择。
+        // 浏览器语言为 zh-CN/ru 时会自动选用中文/俄语；其他语言首次启动会出现语言选择框，
+        // 它早于主菜单的 menuready 事件；因此在引擎运行时初始化/状态清空后就揭开加载层，避免遮住选择框。
         window.addEventListener('menuready', revealGame, { once: true })
         window.addEventListener('error', (e) => {
           if (!loading.classList.contains('hidden')) {

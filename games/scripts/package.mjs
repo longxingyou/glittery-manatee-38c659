@@ -28,6 +28,9 @@ const SPECS = {
     host: 'games/standalone/cdda/index.html',
     license: 'GPL-3.0-or-later (code) / CC-BY-SA-3.0 (content)',
     licenseUrl: (tag) => `https://github.com/CleverRaven/Cataclysm-DDA/blob/${encodeURIComponent(tag)}/LICENSE.txt`,
+    // CDDA 资源很大：每个文件用自己的内容哈希目录，翻译等局部更新时 128 MiB wasm 继续命中浏览器缓存。
+    contentAddressed: true,
+    offlineWorker: 'games/standalone/cdda/sw.js',
   },
 }
 
@@ -44,6 +47,24 @@ function parseArgs(argv) {
 
 function safeSegment(value) {
   return String(value).replace(/[^A-Za-z0-9._-]+/g, '_')
+}
+
+function hashFileContent(src) {
+  const hash = crypto.createHash('sha256')
+  const fd = fs.openSync(src, 'r')
+  const buffer = Buffer.allocUnsafe(1024 * 1024)
+  try {
+    let position = 0
+    while (true) {
+      const read = fs.readSync(fd, buffer, 0, buffer.length, position)
+      if (!read) break
+      hash.update(buffer.subarray(0, read))
+      position += read
+    }
+  } finally {
+    fs.closeSync(fd)
+  }
+  return hash.digest('hex').slice(0, 10)
 }
 
 function splitFile(src, destDir, name) {
@@ -105,35 +126,56 @@ fs.rmSync(out, { recursive: true, force: true })
 fs.mkdirSync(out, { recursive: true })
 fs.copyFileSync(path.join(ROOT, spec.host), path.join(out, 'index.html'))
 
+function storeFile(src, prefix, name) {
+  const stat = fs.statSync(src)
+  const destName = safeSegment(name)
+  if (stat.size <= CHUNK_SIZE) {
+    fs.mkdirSync(path.join(out, prefix), { recursive: true })
+    fs.copyFileSync(src, path.join(out, prefix, destName))
+    return {
+      size: stat.size,
+      urls: [`${prefix}/${destName}`],
+      sizes: [stat.size],
+      split: false,
+    }
+  }
+  const splitDir = path.join(out, prefix, 'chunks', destName)
+  const { urls, sizes } = splitFile(src, splitDir, destName)
+  return {
+    size: stat.size,
+    urls: urls.map((u) => `${prefix}/chunks/${destName}/${u}`),
+    sizes,
+    split: true,
+  }
+}
+
+function filePrefix(src) {
+  return spec.contentAddressed
+    ? `v/${safeSegment(tag)}-${hashFileContent(src)}`
+    : versionPrefix
+}
+
 const manifestFiles = {}
 const totalSizes = {}
 for (const file of filesSpec.files) {
   const src = path.join(stage, file.path || file.name)
   if (!fs.existsSync(src)) throw new Error(`missing staged file: ${src}`)
-  const stat = fs.statSync(src)
-  if (stat.size <= CHUNK_SIZE) {
-    const destName = safeSegment(file.name)
-    fs.mkdirSync(path.join(out, versionPrefix), { recursive: true })
-    fs.copyFileSync(src, path.join(out, versionPrefix, destName))
-    manifestFiles[file.name] = {
-      role: file.role || null,
-      size: stat.size,
-      urls: [`${versionPrefix}/${destName}`],
-      sizes: [stat.size],
-      split: false,
-    }
-  } else {
-    const splitDir = path.join(out, versionPrefix, 'chunks', safeSegment(file.name))
-    const { urls, sizes } = splitFile(src, splitDir, safeSegment(file.name))
-    manifestFiles[file.name] = {
-      role: file.role || null,
-      size: stat.size,
-      urls: urls.map((u) => `${versionPrefix}/chunks/${safeSegment(file.name)}/${u}`),
-      sizes,
-      split: true,
-    }
+  manifestFiles[file.name] = {
+    role: file.role || null,
+    ...storeFile(src, filePrefix(src), file.name),
   }
-  totalSizes[file.name] = stat.size
+  totalSizes[file.name] = fs.statSync(src).size
+}
+
+const manifestLanguages = {}
+for (const lang of filesSpec.languages || []) {
+  const src = path.join(stage, lang.path)
+  if (!fs.existsSync(src)) throw new Error(`missing staged language file: ${src}`)
+  manifestLanguages[lang.lang] = {
+    name: lang.name || path.basename(src),
+    rawSize: lang.rawSize || null,
+    ...storeFile(src, filePrefix(src), lang.name || path.basename(src)),
+  }
 }
 
 const licenses = []
@@ -162,6 +204,7 @@ const manifest = {
   license: spec.license,
   licenseUrl: spec.licenseUrl(tag),
   files: manifestFiles,
+  languages: manifestLanguages,
   licenses,
 }
 fs.writeFileSync(path.join(out, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n')
@@ -178,11 +221,20 @@ fs.writeFileSync(
     '  Cache-Control: no-cache',
     '/version.json',
     '  Cache-Control: no-cache',
+    '/sw.js',
+    '  Cache-Control: no-cache',
     '/v/*',
     '  Cache-Control: public, max-age=31536000, immutable',
     '',
   ].join('\n'),
 )
+
+if (spec.offlineWorker) {
+  const workerSrc = path.join(ROOT, spec.offlineWorker)
+  if (fs.existsSync(workerSrc)) {
+    fs.copyFileSync(workerSrc, path.join(out, 'sw.js'))
+  }
+}
 
 const human = (n) => `${(n / 1024 / 1024).toFixed(2)} MiB`
 console.log(`[package] ${spec.title} ${tag} -> ${out}`)

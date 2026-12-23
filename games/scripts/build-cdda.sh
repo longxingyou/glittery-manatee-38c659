@@ -120,6 +120,38 @@ if 'SG_EMMAP_FALLBACK' not in src:
         fh.write(src.replace(old, new, 1))
     print('Patched src/mmap_file.cpp for Emscripten read fallback')
 PY
+# Web 语言选择补丁：host 页面在 onRuntimeInitialized 里写入 /sg-lang，CDDA 优先读取它，
+# 这样语言包无需全部预载，也能按浏览器语言或站点设置自动选择 zh_CN/ru/en。
+python3 - src/system_locale.cpp <<'PY'
+import sys
+path = sys.argv[1]
+with open(path, encoding='utf-8') as fh:
+    src = fh.read()
+if 'SG_WEB_LANG_FILE' not in src:
+    if '#include <fstream>' not in src:
+        src = src.replace('#include <cstring>\n', '#include <cstring>\n#include <fstream>\n', 1)
+    old = """std::optional<std::string> Language()
+{
+#if defined(_WIN32)"""
+    new = """std::optional<std::string> Language()
+{
+#if defined(__EMSCRIPTEN__)
+    // SG_WEB_LANG_FILE: host page selects the language and writes /sg-lang before main().
+    {
+        std::ifstream lang_file( "/sg-lang" );
+        std::string lang;
+        if( std::getline( lang_file, lang ) && !lang.empty() ) {
+            return lang;
+        }
+    }
+#endif
+#if defined(_WIN32)"""
+    if old not in src:
+        raise SystemExit('system_locale.cpp patch target not found')
+    with open(path, 'w', encoding='utf-8', newline='\n') as fh:
+        fh.write(src.replace(old, new, 1))
+    print('Patched src/system_locale.cpp for host-selected language')
+PY
 JOBS="${JOBS:-$(nproc)}"
 make -j"$JOBS" NATIVE=emscripten BACKTRACE=0 TILES=1 TESTS=0 RUNTESTS=0 RELEASE=1 \
   CCACHE="${CCACHE:-0}" LINTJSON=0 cataclysm-tiles.js
@@ -152,10 +184,14 @@ shutil.rmtree(os.path.join(mods, 'MA'), ignore_errors=True)
 shutil.rmtree(os.path.join(bundle, 'gfx', 'Ultica_iso'), ignore_errors=True)
 PY
 
-# 本地化资源包：上游随源码提供社区维护的 lang/po/*.po；编译成 gettext .mo 后放进
-# web_bundle/lang/mo/<lang>/LC_MESSAGES/cataclysm-dda.mo（与桌面版 PATH_INFO::langdir()
-# 完全一致），游戏内首次语言选择框与 Settings → Language 才会列出这些语言。
+# 语言包按需加载：上游随源码提供社区维护的 lang/po/*.po；编译成 gettext .mo 后
+# 单独做 gzip 资源（不再塞进主 data 预加载包，避免所有玩家首启都下载中俄两份翻译）。
+# 宿主页根据语言设置只下载对应语言，解压后写入 Emscripten FS 的
+# /lang/mo/<lang>/LC_MESSAGES/cataclysm-dda.mo；英文不额外下载语言包。
 # 翻译文本本身沿用上游许可证（代码 GPL-3.0 / 内容 CC-BY-SA-3.0），并随 LICENSE.txt 一同分发。
+I18N_DIR="$BUILD_ROOT/i18n"
+rm -rf "$I18N_DIR"
+mkdir -p "$I18N_DIR"
 CDDA_LANGS="${CDDA_LANGS-zh_CN ru}"
 if [ -n "$CDDA_LANGS" ]; then
   command -v msgfmt >/dev/null 2>&1 || {
@@ -165,9 +201,7 @@ if [ -n "$CDDA_LANGS" ]; then
   for lang in $CDDA_LANGS; do
     po="lang/po/${lang}.po"
     [ -f "$po" ] || { echo "missing translation catalog: $po" >&2; exit 1; }
-    mo_dir="web_bundle/lang/mo/${lang}/LC_MESSAGES"
-    mkdir -p "$mo_dir"
-    mo_file="$mo_dir/cataclysm-dda.mo"
+    mo_file="$I18N_DIR/${lang}.mo"
     # -f 与上游 lang/compile_mo.sh 一致：包含标记为 fuzzy 的译文
     msgfmt -f -o "$mo_file" "$po"
     python3 - "$mo_file" <<'PY'
@@ -179,8 +213,14 @@ if len(data) < 28 or data[:4] != b'\xde\x12\x04\x95':
 count = struct.unpack_from('<I', data, 8)[0]
 if count == 0:
     raise SystemExit(f'empty gettext MO file: {path}')
-print(f'Packed translation {path} ({len(data) / 1048576:.2f} MiB, {count} entries)')
+print(f'Compiled translation {path} ({len(data) / 1048576:.2f} MiB, {count} entries)')
 PY
+    lang_dir="$STAGE/lang/${lang}"
+    mkdir -p "$lang_dir"
+    gzip -9 -n -c "$mo_file" > "$lang_dir/cataclysm-dda.mo.gz"
+    raw_size=$(wc -c < "$mo_file" | tr -d ' ')
+    gz_size=$(wc -c < "$lang_dir/cataclysm-dda.mo.gz" | tr -d ' ')
+    echo "Language pack $lang: raw=$raw_size gzip=$gz_size"
   done
 fi
 
@@ -192,19 +232,38 @@ cp cataclysm-tiles.js cataclysm-tiles.wasm cataclysm-tiles.data.js cataclysm-til
 cp data/font/Terminus.ttf "$STAGE/Terminus.ttf"
 cp LICENSE.txt "$STAGE/LICENSE.txt"
 
-cat > "$STAGE/files.json" <<'JSON'
-{
-  "files": [
-    { "name": "cataclysm-tiles.js", "role": "entry" },
-    { "name": "cataclysm-tiles.data.js", "role": "dataLoader" },
-    { "name": "cataclysm-tiles.wasm", "role": "wasm" },
-    { "name": "cataclysm-tiles.data", "role": "data" },
-    { "name": "Terminus.ttf", "role": "font" }
-  ],
-  "licenses": [
-    { "name": "LICENSE.txt", "label": "Cataclysm: DDA license (GPL-3.0 code / CC-BY-SA-3.0 content)", "path": "LICENSE.txt" }
-  ]
+python3 - "$STAGE/files.json" "$I18N_DIR" $CDDA_LANGS <<'PY'
+import json, os, sys
+
+out_path = sys.argv[1]
+i18n_dir = sys.argv[2]
+languages = []
+for lang in sys.argv[3:]:
+    raw_path = os.path.join(i18n_dir, f'{lang}.mo')
+    gz_rel = f'lang/{lang}/cataclysm-dda.mo.gz'
+    languages.append({
+        'lang': lang,
+        'name': 'cataclysm-dda.mo.gz',
+        'path': gz_rel,
+        'rawSize': os.path.getsize(raw_path),
+    })
+
+spec = {
+    'files': [
+        { 'name': 'cataclysm-tiles.js', 'role': 'entry' },
+        { 'name': 'cataclysm-tiles.data.js', 'role': 'dataLoader' },
+        { 'name': 'cataclysm-tiles.wasm', 'role': 'wasm' },
+        { 'name': 'cataclysm-tiles.data', 'role': 'data' },
+        { 'name': 'Terminus.ttf', 'role': 'font' },
+    ],
+    'languages': languages,
+    'licenses': [
+        { 'name': 'LICENSE.txt', 'label': 'Cataclysm: DDA license (GPL-3.0 code / CC-BY-SA-3.0 content)', 'path': 'LICENSE.txt' },
+    ],
 }
-JSON
+with open(out_path, 'w', encoding='utf-8') as fh:
+    json.dump(spec, fh, ensure_ascii=False, indent=2)
+    fh.write('\n')
+PY
 
 node "$ROOT/games/scripts/package.mjs" --game cdda --stage "$STAGE" --out "$OUT_DIR"

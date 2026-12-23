@@ -80,6 +80,12 @@
     .sg-panel .primary-btn:hover { background: rgba(217, 137, 79, 0.2); }
     .sg-panel .primary-btn:disabled { opacity: 0.45; cursor: wait; }
     .sg-panel .hint { margin-top: 7px; color: var(--sg-muted); font-size: 10.5px; line-height: 1.55; }
+    .sg-panel .lang-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; font-size: 11.5px; }
+    .sg-panel .lang-select {
+      flex: 1; max-width: 190px; padding: 5px 8px; border-radius: 6px;
+      border: 1px solid var(--sg-line); background: rgba(9, 10, 11, 0.85); color: var(--sg-ink);
+      font-family: var(--sg-mono); font-size: 11.5px;
+    }
     #loading {
       position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column;
       align-items: center; justify-content: center; gap: 12px; text-align: center;
@@ -144,10 +150,17 @@
     </dl>
     <div class="section">
       <p class="section-title">Language</p>
-      <ul>
-        <li>First launch opens a language dialog: choose <strong>中文 (天朝)</strong> or <strong>Русский</strong> (English is also available).</li>
-        <li>Changed your mind later? Switch anytime in-game under <strong>Settings → Language</strong>, then confirm the restart prompt.</li>
-      </ul>
+      <p class="sub">Language packs are downloaded on demand (中文 about 7 MiB, Русский about 7 MiB; English needs no pack) and cached for offline play. Switching reloads the page.</p>
+      <div class="lang-row">
+        <label for="language-select">Interface language</label>
+        <select id="language-select" class="lang-select">
+          <option value="auto">Auto (browser)</option>
+          <option value="en">English</option>
+          <option value="zh_CN">中文 (天朝)</option>
+          <option value="ru">Русский</option>
+        </select>
+      </div>
+      <p class="hint" id="language-hint"></p>
     </div>
     <div class="section">
       <p class="section-title">Controls</p>
@@ -173,7 +186,7 @@
       <div class="track"><div class="fill" id="progress-fill"></div></div>
       <div class="status" id="loading-status">Fetching build manifest…</div>
     </div>
-    <p class="hint">This is a desktop-oriented open-source game; the first load fetches the complete world data and may take a little while. On first launch you can pick English, 中文 or Русский.</p>
+    <p class="hint">This is a desktop-oriented open-source game; the first load fetches the complete world data and may take a little while. Language packs (中文 / Русский) load on demand; switch in the info panel.</p>
     <div class="error" id="loading-error"></div>
     <button class="retry-btn" id="retry-btn" type="button">Retry download</button>
   </div>
@@ -193,6 +206,8 @@
       const exportBtn = $('export-saves')
       const exportHint = $('export-hint')
       const retryBtn = $('retry-btn')
+      const languageSelect = $('language-select')
+      const languageHint = $('language-hint')
       retryBtn.addEventListener('click', () => window.location.reload())
 
       let hideUiTimer = null
@@ -268,6 +283,95 @@
       }
       const formatMiB = (bytes) => (bytes / 1024 / 1024).toFixed(1) + ' MiB'
 
+      const OFFLINE_CACHE = 'sg-cdda-v1'
+      const LANGUAGE_STORAGE_KEY = 'sg-cdda-lang'
+      const LANGUAGE_LABELS = { en: 'English', zh_CN: '中文 (天朝)', ru: 'Русский' }
+
+      const normalizeLangPref = (raw) => {
+        if (!raw) return 'auto'
+        const value = String(raw).trim().toLowerCase()
+        if (value === 'auto') return 'auto'
+        if (value.startsWith('zh')) return 'zh_CN'
+        if (value.startsWith('ru')) return 'ru'
+        if (value.startsWith('en')) return 'en'
+        return 'auto'
+      }
+      const detectBrowserLanguage = () => {
+        const list = (Array.isArray(navigator.languages) && navigator.languages.length)
+          ? navigator.languages
+          : [navigator.language || 'en']
+        for (const item of list) {
+          const value = String(item).toLowerCase()
+          if (value.startsWith('zh')) return 'zh_CN'
+          if (value.startsWith('ru')) return 'ru'
+          if (value.startsWith('en')) return 'en'
+        }
+        return 'en'
+      }
+      const urlLang = normalizeLangPref(new URLSearchParams(window.location.search).get('lang'))
+      if (urlLang !== 'auto') {
+        try { localStorage.setItem(LANGUAGE_STORAGE_KEY, urlLang) } catch (_) {}
+      }
+      const langPref = urlLang !== 'auto'
+        ? urlLang
+        : normalizeLangPref(localStorage.getItem(LANGUAGE_STORAGE_KEY) || 'auto')
+      const selectedLanguage = langPref === 'auto' ? detectBrowserLanguage() : langPref
+
+      function updateLanguageHint() {
+        if (!languageHint) return
+        const label = LANGUAGE_LABELS[selectedLanguage] || selectedLanguage
+        languageHint.textContent = 'Current: ' + label + (langPref === 'auto' ? ' (auto)' : '') +
+          '. Downloaded language packs stay cached for offline play.'
+      }
+      if (languageSelect) {
+        languageSelect.value = langPref
+        languageSelect.addEventListener('change', () => {
+          const value = languageSelect.value
+          try { localStorage.setItem(LANGUAGE_STORAGE_KEY, value) } catch (_) {}
+          const next = value === 'auto' ? detectBrowserLanguage() : value
+          if (next === selectedLanguage) {
+            updateLanguageHint()
+            return
+          }
+          const url = new URL(window.location.href)
+          url.searchParams.delete('lang')
+          window.location.href = url.toString()
+        })
+      }
+
+      async function pruneOfflineCache(manifest) {
+        if (!('caches' in window)) return
+        try {
+          const keep = new Set()
+          const addUrls = (info) => {
+            for (const u of (info && info.urls) || []) keep.add(new URL(u, document.baseURI).href)
+          }
+          Object.values(manifest.files || {}).forEach(addUrls)
+          Object.values(manifest.languages || {}).forEach(addUrls)
+          const cache = await caches.open(OFFLINE_CACHE)
+          for (const req of await cache.keys()) {
+            const url = req.url.split('?')[0]
+            if (url.includes('/v/') && !keep.has(url)) await cache.delete(req)
+          }
+        } catch (_) {}
+      }
+
+      async function decompressGzip(buffer) {
+        if (typeof DecompressionStream !== 'function') {
+          throw new Error('This browser does not support DecompressionStream for language packs; try updating it.')
+        }
+        const stream = new Blob([buffer]).stream().pipeThrough(new DecompressionStream('gzip'))
+        return new Uint8Array(await new Response(stream).arrayBuffer())
+      }
+
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('./sw.js').catch((err) => {
+            console.warn('Offline cache unavailable', err)
+          })
+        })
+      }
+
       let Module = null
 
       function setupSettings(manifest) {
@@ -299,6 +403,8 @@
         licenseLink.textContent = 'upstream license'
         licenseLi.appendChild(licenseLink)
         licenseContainer.appendChild(licenseLi)
+        updateLanguageHint()
+        pruneOfflineCache(manifest)
       }
 
       // 单个分片下载：网络中断（Chromium 会抛 "network error"）或长时间无数据时自动重试。
@@ -552,8 +658,12 @@
           showError('The build manifest is missing required files (entry / dataLoader / wasm / data). Re-run games/scripts/build-cdda.sh.')
           return
         }
-        const versionDir = new URL(entry.urls[0], document.baseURI).href.replace(/[^/]*$/, '')
-        const totalBytes = wasm.size + data.size
+        const languageInfo = selectedLanguage !== 'en' && manifest.languages
+          ? manifest.languages[selectedLanguage]
+          : null
+        const engineLanguage = languageInfo ? selectedLanguage : 'en'
+        const entryBase = new URL(entry.urls[0], document.baseURI).href.replace(/[^/]*$/, '')
+        const totalBytes = wasm.size + data.size + (languageInfo ? languageInfo.size : 0)
         let loadedBytes = 0
         let phase = 'engine'
         const paint = () => {
@@ -563,16 +673,34 @@
         }
         paint()
 
-        let wasmBuf, dataBuf
+        let wasmBuf, dataBuf, langGzBuf = null, langMoBytes = null
         try {
-          phase = 'engine & world data'
+          phase = languageInfo
+            ? 'engine, world data & ' + (LANGUAGE_LABELS[selectedLanguage] || selectedLanguage) + ' language pack'
+            : 'engine & world data'
           paint()
           const wasmPromise = fetchAsset(wasm, (n) => { loadedBytes += n; paint() })
           const dataPromise = fetchAsset(data, (n) => { loadedBytes += n; paint() })
-          ;[wasmBuf, dataBuf] = await Promise.all([wasmPromise, dataPromise])
+          const langPromise = languageInfo
+            ? fetchAsset(languageInfo, (n) => { loadedBytes += n; paint() })
+            : Promise.resolve(null)
+          ;[wasmBuf, dataBuf, langGzBuf] = await Promise.all([wasmPromise, dataPromise, langPromise])
         } catch (err) {
           showError('Could not download game assets: ' + (err.message || String(err)))
           return
+        }
+
+        if (languageInfo && langGzBuf) {
+          try {
+            loadingStatus.textContent = 'Unpacking ' + (LANGUAGE_LABELS[selectedLanguage] || selectedLanguage) + ' language pack…'
+            langMoBytes = await decompressGzip(langGzBuf)
+            if (languageInfo.rawSize && langMoBytes.length !== languageInfo.rawSize) {
+              throw new Error('language pack size mismatch: expected ' + languageInfo.rawSize + ', got ' + langMoBytes.length)
+            }
+          } catch (err) {
+            showError('Could not unpack language pack: ' + (err.message || String(err)))
+            return
+          }
         }
 
         progressFill.style.width = '100%'
@@ -606,7 +734,13 @@
           canvas: canvas,
           wasmBinary: wasmBuf,
           getPreloadedPackage: () => dataBuf,
-          locateFile: (file) => versionDir + file,
+          locateFile: (file) => {
+            const info = manifest.files && manifest.files[file]
+            if (info && !info.split && info.urls && info.urls.length === 1) {
+              return new URL(info.urls[0], document.baseURI).href
+            }
+            return entryBase + file
+          },
           setStatus: (text) => {
             if (text) {
               loadingStatus.textContent = text
@@ -617,6 +751,25 @@
           },
           onRuntimeInitialized: function () {
             if (Module) Module.runtimeInitialized = true
+            // onRuntimeInitialized 在 FS 初始化后、main() 之前执行：此时写入语言包和 /sg-lang，
+            // CDDA 的 SystemLocale/TranslationManager 就能直接读取对应语言。
+            try {
+              const FS = Module && Module.FS
+              if (FS) {
+                if (langMoBytes && engineLanguage !== 'en') {
+                  const moDir = '/lang/mo/' + engineLanguage + '/LC_MESSAGES'
+                  let current = ''
+                  for (const part of moDir.split('/').filter(Boolean)) {
+                    current += '/' + part
+                    if (!FS.analyzePath(current).exists) FS.mkdir(current)
+                  }
+                  FS.writeFile(moDir + '/cataclysm-dda.mo', langMoBytes)
+                }
+                FS.writeFile('/sg-lang', new TextEncoder().encode(engineLanguage + '\n'))
+              }
+            } catch (err) {
+              console.warn('Could not install language pack', err)
+            }
             setTimeout(revealGame, 250)
           },
           totalDependencies: 0,

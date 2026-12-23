@@ -71,6 +71,55 @@ if 'SG_SKIP_ZERO_MMAP' not in src:
         fh.write(src.replace(old, new, 1))
     print('Patched src/mmap_file.cpp for zero-length mmap')
 PY
+# Web 兼容补丁：Emscripten MEMFS 上的预加载文件不支持 mmap()，而语言包 .mo 通过
+# TranslationDocument::mmap_file::map_file() 读取；映射失败时回退为整文件读入内存，
+# 否则中文/俄语 .mo 会报 "unable to read the file" 并退回英文界面。
+python3 - src/mmap_file.cpp <<'PY'
+import sys
+path = sys.argv[1]
+with open(path, encoding='utf-8') as fh:
+    src = fh.read()
+if 'SG_EMMAP_FALLBACK' not in src:
+    old = """    std::shared_ptr<file_impl> pimpl = std::make_shared<file_impl>( file_handle, writeable );
+    if( !pimpl->map_view() && !writeable ) {
+        return mapped_file;
+    }"""
+    new = """    std::shared_ptr<file_impl> pimpl = std::make_shared<file_impl>( file_handle, writeable );
+    if( !pimpl->map_view() && !writeable ) {
+#if defined( __EMSCRIPTEN__ )
+        // SG_EMMAP_FALLBACK: Emscripten MEMFS cannot mmap preloaded files (e.g. translation .mo),
+        // so read the whole file into memory instead.
+        struct stat buf {};
+        if( fstat( file_handle, &buf ) == 0 && buf.st_size > 0 ) {
+            const size_t size = static_cast<size_t>( buf.st_size );
+            std::shared_ptr<malloc_impl> mem = std::make_shared<malloc_impl>( size );
+            if( mem->base() ) {
+                char *dest = static_cast<char *>( mem->base() );
+                size_t offset = 0;
+                lseek( file_handle, 0, SEEK_SET );
+                while( offset < size ) {
+                    const ssize_t got = read( file_handle, dest + offset, size - offset );
+                    if( got <= 0 ) {
+                        break;
+                    }
+                    offset += static_cast<size_t>( got );
+                }
+                if( offset == size ) {
+                    mapped_file = std::unique_ptr<mmap_file> { new mmap_file() };
+                    mapped_file->pimpl = mem;
+                    return mapped_file;
+                }
+            }
+        }
+#endif
+        return mapped_file;
+    }"""
+    if old not in src:
+        raise SystemExit('mmap_file.cpp fallback target not found')
+    with open(path, 'w', encoding='utf-8', newline='\n') as fh:
+        fh.write(src.replace(old, new, 1))
+    print('Patched src/mmap_file.cpp for Emscripten read fallback')
+PY
 JOBS="${JOBS:-$(nproc)}"
 make -j"$JOBS" NATIVE=emscripten BACKTRACE=0 TILES=1 TESTS=0 RUNTESTS=0 RELEASE=1 \
   CCACHE="${CCACHE:-0}" LINTJSON=0 cataclysm-tiles.js
